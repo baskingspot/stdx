@@ -598,3 +598,72 @@ alternative was a compile error they could not read.
 Open: qemu-user is not in the devshell, so that check is a copy-pasted
 command. Putting `qemu` in the devshell and adding `just test-x86` would
 make it repeatable; it is a flake-shape change, so it waits on Matt.
+
+## log — proposed 2026-11-24 (from handoff and exosphere)
+
+The one piece of handoff's logging stack that stayed behind. stdx already
+holds every part it is built from: `slot_ring.Mpsc` (transport, ported from
+exosphere's AtomicRingBuffer), `time.CachedClock` and `time.WallFromAwake`
+(the entry timestamp), `stdio` (the sink), `time.RateLimit` (repeated
+lines), `pages` (the ring's lifetime). The glue is the only thing copied
+twice: handoff `src/log.zig` (835 lines) and exosphere `src/log.zig` (1106
+lines). Same levels, same serializer, same drain, already divergent.
+
+The bar reads clean — general purpose (levels, comptime scopes, key/value
+fields, JSON and logfmt), pasted in two projects, standalone tests — but
+only after the singleton goes. Both copies prove it is the problem: handoff
+carries `initForTest`, a BSS `test_ring_buffer`/`test_ring_writer`, and a
+"production never does" assert; exosphere carries `use_sync_log`,
+`test_discard_writer`, `ensureInit`, `test_initialized`. Every one exists
+because the logger owns `var ring` and `var log_level`. stdx has no build
+options and no hidden globals; `stdio` is the one singleton and it is a
+static writer with nothing to configure.
+
+Shape, one file, value type:
+
+    const Log = stdx.log.Logger(.{
+        .format = build_options.log_format, // comptime: the serializer differs
+        .trace = build_options.log_trace,   // comptime: trace call sites vanish
+        .slot_size = 640,                   // comptime: ring type
+        .wake = .eventfd,                   // comptime: ring type
+    });
+    var log: Log = undefined;               // the app owns the instance
+
+    try log.init(gpa, 128, .{ .sink = &stdio.err.writer(), .level = .info });
+    log.info(.server, "listening", .{ .addr = addr }); // producer path
+    log.drain();                                      // consumer path
+    _ = log.dropped();                                // metrics delta
+
+The timestamp is a threadlocal in the Logger, set by the owning thread once
+per tick (`log.setTimestamp(app_clock.timestamp(.cached))`); zero means
+never set, and a cold thread reads `time.now(.real)` direct — handoff's
+cold-clock rule, with no race and no clock call on the warm path. The scope
+moves from the `scoped(.x)` type factory to a comptime parameter on each
+method, which removes the free-function surface and keeps tags comptime.
+
+What stays in the apps, as their vocabulary: exosphere's `LogContext` and
+`withContext`/`MergedType` field fusion, `events.observe`, `CappedString`,
+the metrics counter the drain updates, handoff's process-lifetime pages
+choice (the library has `deinit`; a caller can decline it, and handoff's
+watchdog can push after cleanup), and the `-Dlog-trace`/`-Dlog-format`
+switches, which become the two comptime fields above.
+
+Decisions, with the defaults taken:
+
+- Sink and drain: primitives only (`pollFd`/`armDoorbell`/`disarmDoorbell`/
+  `hasUndrained`/`drain`), no spawned consumer thread, no default stderr.
+  The app owns its loop, which is both apps' shape today. A turnkey
+  `install()` is a follow-on if a third consumer asks.
+- `.drop_oldest` is not exposed. It needs a second drain path (`read(buf)`
+  with a copied buffer) and no logger has asked for it. `.drop_new` only.
+- Invalid UTF-8 in a field becomes U+FFFD instead of std.json's
+  integer-array encoding (exosphere #360). Port that, without
+  `CappedString`'s length cap — the slot size is the cap.
+
+Layering test, per the org rule: `log` writes through `slot_ring` only, and
+a test asserts the bytes of `log.info(...)` equal a hand `acquire`/`commit`
+of the same entry. `slot_ring` imports nothing from `log`.
+
+Guide: extend the existing "Logging transport" chapter rather than adding
+one. The ring is the primitive; `log` is the layer above it, and the chapter
+says when to take the lower one.
