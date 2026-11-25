@@ -38,6 +38,7 @@ const atomic = std.atomic;
 const mem = std.mem;
 const json = std.json;
 const time = std.time;
+const unicode = std.unicode;
 const linux = std.os.linux;
 
 const slot_ring = @import("slot_ring.zig");
@@ -336,7 +337,7 @@ pub fn Logger(comptime options: Options) type {
             buf: []u8,
         ) []const u8 {
             assert(buf.len > 1);
-            var w: Io.Writer = .fixed(buf[0 .. buf.len - 1]);
+            var w: Io.Writer = .fixed(buf);
             self.serializeEntry(
                 null,
                 level,
@@ -345,9 +346,12 @@ pub fn Logger(comptime options: Options) type {
                 args,
                 &w,
             ) catch {}; // ziglint-ignore: Z026
-            const n = w.end;
-            buf[n] = '\n';
-            return buf[0 .. n + 1];
+            // The newline is the last byte whatever the entry did: an
+            // entry that filled the buffer gives one byte back, so a cut
+            // line still ends in its newline and is never empty.
+            if (w.end == buf.len) w.undo(1);
+            w.writeByte('\n') catch unreachable;
+            return w.buffered();
         }
 
         // The consumer path.
@@ -562,16 +566,20 @@ pub fn Singleton(comptime options: Options) type {
                 .debug => .debug,
             };
 
-            // Three bytes stay reserved so a cut message says so, and
-            // the writer's partial output survives the failed format: a
-            // long argument leaves the head of the line, then "...".
+            // A long argument leaves the head of the line: the failed
+            // format keeps what fit, and the last three bytes become an
+            // ellipsis so the cut is visible. A full fixed writer gives
+            // exactly three back; `undo` does not bounds-check, so a
+            // format that failed before writing gives back only what it
+            // wrote.
+            const ellipsis = "...";
             var buffer: [512]u8 = undefined;
-            var w: Io.Writer = .fixed(buffer[0 .. buffer.len - 3]);
+            var w: Io.Writer = .fixed(&buffer);
             w.print(fmt, args) catch {
-                @memcpy(buffer[w.end..][0..3], "...");
-                w.end += 3;
+                w.undo(@min(ellipsis.len, w.end));
+                w.writeAll(ellipsis) catch unreachable; // undo made room
             };
-            instance.logFormatted(mapped, scope, buffer[0..w.end]);
+            instance.logFormatted(mapped, scope, w.buffered());
         }
 
         /// Drain the global instance; a no-op before install.
@@ -1139,6 +1147,21 @@ test "formatLine renders one line without the ring" {
     try testing.expect(mem.find(u8, line, "\"reason\":\"deadline\"") != null);
     // The entry never entered the ring.
     try testing.expectEqual(0, logger.ring.head());
+}
+
+test "formatLine cuts an overlong entry and keeps the newline last" {
+    var buf: [128]u8 = undefined;
+    var sink: Io.Writer = .fixed(&buf);
+    var logger = try testLogger(&sink, .info);
+    defer logger.deinit(testing.allocator);
+
+    var long: [400]u8 = @splat('z');
+    var line_buf: [64]u8 = undefined;
+    const line = logger.formatLine(.warn, "big", .{ .blob = &long }, &line_buf);
+    // The entry filled the buffer, so the last byte came back for the
+    // newline: a cut line is full, never empty.
+    try testing.expectEqual(line_buf.len, line.len);
+    try testing.expectEqual(@as(u8, '\n'), line[line.len - 1]);
 }
 
 test "singleton drains to its sink and forwards std.log through the hook" {
