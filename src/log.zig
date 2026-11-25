@@ -744,7 +744,7 @@ fn writeJsonValue(jw: *json.Stringify, value: anytype) json.Stringify.Error!void
 /// because `std.json` encodes an invalid byte slice as an integer array,
 /// and a log field must stay a string.
 fn writeJsonString(jw: *json.Stringify, bytes: []const u8) json.Stringify.Error!void {
-    if (std.unicode.utf8ValidateSlice(bytes)) return jw.write(bytes);
+    if (unicode.utf8ValidateSlice(bytes)) return jw.write(bytes);
 
     try jw.beginWriteRaw();
     defer jw.endWriteRaw();
@@ -753,12 +753,12 @@ fn writeJsonString(jw: *json.Stringify, bytes: []const u8) json.Stringify.Error!
     var i: usize = 0;
     while (i < bytes.len) {
         const b = bytes[i];
-        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch {
+        const seq_len = unicode.utf8ByteSequenceLength(b) catch {
             try w.writeAll("\\uFFFD");
             i += 1;
             continue;
         };
-        if (i + seq_len > bytes.len or !std.unicode.utf8ValidateSlice(bytes[i .. i + seq_len])) {
+        if (i + seq_len > bytes.len or !unicode.utf8ValidateSlice(bytes[i .. i + seq_len])) {
             try w.writeAll("\\uFFFD");
             i += 1;
             continue;
@@ -934,8 +934,6 @@ fn writeLogfmtValue(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
         },
     }
 }
-
-// Tests.
 
 const test_format: Options = .{ .format = .json, .ring = .{ .slot_size = 640, .wake = .none } };
 const TestLog = Logger(test_format);
@@ -1147,6 +1145,35 @@ test "formatLine renders one line without the ring" {
     try testing.expect(mem.find(u8, line, "\"reason\":\"deadline\"") != null);
     // The entry never entered the ring.
     try testing.expectEqual(0, logger.ring.head());
+}
+
+test "the hook stands in an ellipsis when a formatter fails before writing" {
+    // A `{f}` argument that fails without producing bytes leaves the
+    // writer empty; the hook still names the line as cut. `undo` is
+    // unchecked, so this is the case the `@min` in the truncation path
+    // exists for.
+    const Boom = struct {
+        const Self = @This();
+
+        pub fn format(self: Self, w: *Io.Writer) Io.Writer.Error!void {
+            _ = self;
+            _ = w;
+            return error.WriteFailed;
+        }
+    };
+
+    const log = Singleton(test_format);
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try log.init(testing.allocator, testing.io, 8, .{ .sink = &w, .level = .debug });
+    defer log.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1 * time.ns_per_s));
+    defer setTimestamp(.zero);
+
+    log.stdLogFn(.info, .hook, "{f}", .{Boom{}});
+    log.drain();
+    try testing.expect(mem.find(u8, w.buffered(), "\"message\":\"...\"") != null);
 }
 
 test "formatLine cuts an overlong entry and keeps the newline last" {
