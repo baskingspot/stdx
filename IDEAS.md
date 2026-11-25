@@ -667,3 +667,46 @@ of the same entry. `slot_ring` imports nothing from `log`.
 Guide: extend the existing "Logging transport" chapter rather than adding
 one. The ring is the primitive; `log` is the layer above it, and the chapter
 says when to take the lower one.
+
+### Prototype, same day: the singleton is an instantiation, not erasure
+
+Branch `log` (unmerged) carries `src/log.zig`: `Logger(options)` as proposed,
+plus `Singleton(options)`, which returns a namespace holding one `var
+instance` and the free functions. That is the whole trick for keeping the
+global: Zig instantiates the namespace per distinct `options`, so every app
+declares its own concrete singleton type, and nothing is type-erased. Two
+call sites with identical options share one instance; the caller never
+passes a pointer.
+
+    const log = stdx.log.Singleton(.{ .format = .json });
+    pub const std_options: std.Options = .{ .logFn = log.stdLogFn };
+    // log.scoped(.server).info("listening", .{ .addr = addr });
+
+Before `Singleton.init` and after `deinit`, both the free functions and the
+hook forward to `std.log.defaultLog`: a program that never installs gets
+std's output, not silence, and a std.log call at startup cannot vanish. The
+free functions drop the fields there, because a format string has no field
+names; the hook renders `fmt` into the entry's message, keeping the head of a
+long line and appending `...`.
+
+Findings from building it:
+
+- `hasFormatMethod(T)` must be called as `comptime hasFormatMethod(T)`.
+  A helper call returns a runtime bool even with comptime arguments, so both
+  branches get analyzed and `"{f}"` fails on every non-format field type. The
+  original inline `@hasDecl` folded; the extracted helper did not.
+- Two `const Self = @This();` in nested type functions are an "ambiguous
+  reference", so the scoped wrapper is a file-level
+  `ScopedLogger(LoggerType, scope)`, not a nested `Logger.Scoped`.
+- The std.log hook needs no lock and cannot deadlock: it enqueues. That is
+  the hook's argument over `std.log`'s own synchronous writer.
+- `zig build-exe` against `src/root.zig` with `.{ .logFn = log.stdLogFn }`
+  runs: scopes survive, `std.log.scoped(.tls).warn` lands as
+  `"scope":"tls"`, and the pre-install path prints std's own `info:` lines.
+
+Open: an eventfd poll-loop integration test (handoff is the consumer to
+prove it, the unit tests use `.wake = .none`); a multithread hammer through
+the serializers; darwin (the module is pruned like `slot_ring`); logfmt
+quoting of `"` and newlines inside a field, which handoff and exosphere both
+leave raw and this prototype matches byte for byte so a consumer swap does
+not change output.

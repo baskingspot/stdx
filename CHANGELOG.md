@@ -25,6 +25,7 @@ All notable changes to stdx are recorded here. The format follows
 - `wire`: `append` and `read` take a packed struct as its backing integer, so a flags byte or a bitfield has one store and no padding.
 - `wire`: `Writer.appendSliceEndian` and `Reader.readSliceEndian` write and read a run of integers or packed structs in the byte order, where `appendSlice` would copy bytes. `readSliceEndian` fills a buffer the caller owns.
 - `wire`: `Writer.undo` drops the last `n` bytes from the output, for a field the caller writes and then decides against.
+- `log`: structured logging over `slot_ring.Mpsc`. `Logger(options)` is a value type whose producers never block; a full ring refuses the new entry and counts it. `Singleton(options)` puts one instance behind free functions and `stdLogFn`, which installs as `std_options.logFn` to route `std.log` through the same sink. Entries are JSON or logfmt, chosen at compile time; a thread calls `setTimestamp` once per tick, and a cold thread reads `.real` itself.
 
 ## [0.6.0] - 2026-11-16
 
