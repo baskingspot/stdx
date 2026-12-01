@@ -271,7 +271,7 @@ inline fn pass(comptime Isa: type, raw: u32, p: [*]const u8) u32 {
     }
     // The state's high bits stay zero in a Word wider than u32, so the
     // truncation loses nothing.
-    const head = advance(@as(u32, @truncate(lanes[0]))) ^ @as(u32, @truncate(lanes[1]));
+    const head = advance(@truncate(lanes[0])) ^ @as(u32, @truncate(lanes[1]));
     return advance(head) ^ @as(u32, @truncate(lanes[2]));
 }
 

@@ -10,11 +10,11 @@
         "treefmt-nix": "treefmt-nix_2"
       },
       "locked": {
-        "lastModified": 1794793807,
-        "narHash": "sha256-dW+Ynl2/rksbQIgHKL7oSonWJDKKDF/yyT/0EXofecM=",
+        "lastModified": 1796061984,
+        "narHash": "sha256-CwNF7r7AdaVRUozAizYtDrzzXmqYYc2umAnROIJxaKk=",
         "owner": "baskingspot",
         "repo": "nix",
-        "rev": "1103056128e5fc6ebd272220e4959c569ca11c08",
+        "rev": "ef4e6b0b43530da20d92e60f4ca76c47a6e5c39a",
         "type": "github"
       },
       "original": {
@@ -50,11 +50,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1794107431,
-        "narHash": "sha256-4meQbfZqC+SZkOKB7AH0djs7JH3sZbhUVrN5Y0IshqU=",
+        "lastModified": 1795605235,
+        "narHash": "sha256-uK6RI6QAALD/bJz53hMRpoiaJ8Q9kIU1X3QVb3Pr9DQ=",
         "owner": "mattrobenolt",
         "repo": "nixpkgs",
-        "rev": "7cecfffa49309cc983747d3bcd165949095c513e",
+        "rev": "41f9e23150a7defbfca684f1cba30d81871dfc6c",
         "type": "github"
       },
       "original": {
@@ -134,11 +134,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1791885023,
-        "narHash": "sha256-C3alQ2MEt0zVrUSho5NUDo3jmhbff72++bfwoqT9Omo=",
+        "lastModified": 1795894162,
+        "narHash": "sha256-gd/ELBtxxNGVD6f4pGBsQw3E/Yd6u0qfbZHT2E7NGvQ=",
         "owner": "numtide",
         "repo": "treefmt-nix",
-        "rev": "0d6d739a833ba9a9c93034862e4a7b061a062a1c",
+        "rev": "36bb2486e0426bb2b4bee60f62378aa45f8a74e2",
         "type": "github"
       },
       "original": {
