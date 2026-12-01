@@ -26,7 +26,7 @@ is the only published form of the packed encoding. The post states no license,
 and the constants are a bit-packing of the standard UTF-8 automaton rather than
 anything specific to the post's implementation. The snippet in the post is the
 shift and the two lookups. The API, the ASCII skip, the error position, and the
-resumable `Validator` are this repository's.
+resumable `State` are this repository's.
 
 ## rapidhash
 

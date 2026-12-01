@@ -22,7 +22,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Binary encoding](#binary-encoding): `wire.Writer` writes integers, enums, slices, and varints into caller-owned bytes, with the byte order fixed at comptime and a slot for a length or checksum written later; `wire.Reader` reads them back and can peek without consuming.
 - [Base64](#base64): the RFC 4648 codec at comptime: the four alphabets, exact lengths before the call, and a decode that is the validation. The kernels move a vector per instruction.
 - [Base32](#base32): a Crockford base32 codec for fixed-shape machine tokens. The decode itself is the validation, and every spelling outside the lowercase alphabet fails.
-- [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.Validator` carries the state across chunks, so a codepoint split between two reads is checked once.
+- [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, and a log rate limiter.
@@ -105,7 +105,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | Module                                                       | Use it for                                                                                                                                                                        |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`base32`](api/#stdx.base32)                                 | Crockford base32 codec for fixed-shape machine tokens: lowercase-only `encode` and `decode`, where the decode is the validation.                                                  |
-| [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `Validator` for input read in pieces.                                                              |
+| [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `State` for input read in pieces.                                                                  |
 | [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four alphabets, `encode` and `decode` over caller-owned bytes, and vector kernels on aarch64.                                                                    |
 | [`bit_set`](api/#stdx.bit_set)                               | Fixed-capacity bitsets. `Scratch` resets without clearing the dirty backing words.                                                                                                |
 | [`bloom`](api/#stdx.bloom)                                   | Bloom filters with a fixed capacity.                                                                                                                                              |
@@ -721,7 +721,7 @@ The benchmark rows in `src/utf8_bench.zig` put `validUpTo` ahead of `std.unicode
 
 ## Carry the state across chunks
 
-`utf8.Validator` holds one byte of state between calls. `feed` returns the number of bytes it consumed. A result below the length of the chunk means a byte does not extend a well-formed sequence, and the validator stays failed. `done` reports whether everything fed so far ends on a character boundary.
+`utf8.State` holds one byte between calls. `feed` returns the number of bytes it consumed. A result below the length of the chunk means a byte does not extend a well-formed sequence, and the state stays failed. `complete` reports whether everything fed so far ends on a character boundary.
 
 The state survives a chunk that ends inside a codepoint. A message read in pieces is checked as it arrives. No buffer holds the half of a codepoint, and no byte is checked twice.
 

@@ -78,16 +78,16 @@ pub fn benchmarkWideStd(b: *testingx.B) !void {
 pub fn benchmarkWideChunks(b: *testingx.B) !void {
     const chunk = 1 << 12;
     fill();
-    var validator: utf8.Validator = .init;
-    defer b.keepAlive(&validator);
+    var state: utf8.State = .init;
+    defer b.keepAlive(&state);
     while (try b.loop()) {
         const hidden = b.blackBox(wide_text[0..len]);
-        validator = .init;
+        state = .init;
         var i: usize = 0;
         while (i < len) : (i += chunk) {
             const n = @min(chunk, len - i);
-            if (validator.feed(hidden[i..][0..n]) != n) break;
+            if (state.feed(hidden[i..][0..n]) != n) break;
         }
-        b.keepAlive(validator.done());
+        b.keepAlive(state.complete());
     }
 }

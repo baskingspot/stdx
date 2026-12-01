@@ -21,21 +21,6 @@
 const std = @import("std");
 const testing = std.testing;
 
-/// A position in a UTF-8 sequence. States are canonical, so equality means
-/// the same position: `state == initial` is exactly "every codepoint fed so
-/// far is complete".
-pub const State = u5;
-
-/// The state before the first byte.
-pub const initial: State = accept;
-
-/// The state a failed validator holds. Every transition out of an invalid
-/// state is invalid, so a failed validator stays failed.
-const failed: State = 1;
-
-/// The accepting state.
-const accept: u32 = 2;
-
 /// Absorbs continuation bytes until a lead byte resynchronizes it. The second
 /// chain of `scan` starts here, which is what lets the chains overlap by four
 /// bytes and stay independent.
@@ -105,30 +90,79 @@ const validity: u32 = 0x4459a285;
 /// codepoint state `s` has consumed.
 const pending: u32 = 0x92283845;
 
-/// The state after feeding `byte` in `state`.
-pub fn step(state: State, byte: u8) State {
-    return @truncate(table[byte] >> state);
-}
+/// A position in a UTF-8 sequence.
+///
+/// States are canonical, so equality means the same position: `state ==
+/// .accept` is exactly "every codepoint fed so far is complete", and
+/// `complete` is the question form.
+///
+/// ```zig
+/// var state: utf8.State = .init;
+/// for (chunks) |chunk| {
+///     if (state.feed(chunk) != chunk.len) return error.InvalidUtf8;
+/// }
+/// if (!state.complete()) return error.InvalidUtf8;
+/// ```
+pub const State = enum(u5) {
+    /// Every codepoint fed so far is complete.
+    accept = 2,
+    _,
 
-/// Reports whether every byte fed so far belongs to a well-formed sequence.
-/// False once a sequence has failed, and true for a state that is part way
-/// through a codepoint, which `done` and `partial` tell apart.
-pub fn ok(state: State) bool {
-    return (validity >> state) & 1 == 1;
-}
+    /// The state before the first byte.
+    pub const init: State = .accept;
 
-/// The number of bytes of a codepoint `state` has consumed. Zero at a
-/// character boundary.
-pub fn partial(state: State) u2 {
-    return @intCast((pending >> (state +% 12)) & 3);
-}
+    /// The state after `byte`.
+    pub fn step(self: State, byte: u8) State {
+        return @fromBackingInt(@truncate(table[byte] >> @backingInt(self)));
+    }
+
+    /// Feeds `bytes` and returns how many it consumed. A value below
+    /// `bytes.len` means a byte does not extend a well-formed sequence, and
+    /// puts the state in a failed position that stays failed. A whole buffer
+    /// that ends part way through a codepoint returns `bytes.len`; `complete`
+    /// reports the difference.
+    pub fn feed(self: *State, bytes: []const u8) usize {
+        const s = scan(self.*, bytes);
+        if (s.at < bytes.len) {
+            self.* = failed;
+            return restart(s.at, s.state);
+        }
+        self.* = s.state;
+        return bytes.len;
+    }
+
+    /// Reports whether every byte fed so far belongs to a well-formed
+    /// sequence. False once a sequence has failed, and true for a state that
+    /// is part way through a codepoint, which `complete` and `partial` tell
+    /// apart.
+    pub fn ok(self: State) bool {
+        return (validity >> @backingInt(self)) & 1 == 1;
+    }
+
+    /// The number of bytes of a codepoint this state has consumed. Zero at a
+    /// character boundary.
+    pub fn partial(self: State) u2 {
+        return @intCast((pending >> (@backingInt(self) +% 12)) & 3);
+    }
+
+    /// Reports whether everything fed so far is a whole number of codepoints.
+    /// False at a failed state, and false at a buffer boundary that split
+    /// one.
+    pub fn complete(self: State) bool {
+        return self == .accept;
+    }
+};
+
+/// The state a failed validation holds. Every transition out of an invalid
+/// state is invalid, so a failed state stays failed.
+const failed: State = @fromBackingInt(1);
 
 /// The length of the longest prefix of `bytes` that is well-formed UTF-8. A
 /// trailing partial codepoint is not counted, so this is the offset of the
 /// first byte of the first ill-formed sequence, and `bytes.len` when the
 /// whole buffer is valid.
 pub fn validUpTo(bytes: []const u8) usize {
-    const s = scan(initial, bytes);
+    const s = scan(.init, bytes);
     return restart(s.at, s.state);
 }
 
@@ -136,44 +170,6 @@ pub fn validUpTo(bytes: []const u8) usize {
 pub fn validate(bytes: []const u8) bool {
     return validUpTo(bytes) == bytes.len;
 }
-
-/// A validator that survives the end of a buffer, for input that arrives in
-/// pieces.
-///
-/// ```zig
-/// var validator: utf8.Validator = .init;
-/// for (chunks) |chunk| {
-///     if (validator.feed(chunk) != chunk.len) return error.InvalidUtf8;
-/// }
-/// if (!validator.done()) return error.InvalidUtf8;
-/// ```
-pub const Validator = struct {
-    state: State,
-
-    pub const init: Validator = .{ .state = initial };
-
-    /// Feeds `bytes` and returns how many it consumed. A value below
-    /// `bytes.len` means a byte does not extend a well-formed sequence, and
-    /// puts the validator in a failed state that stays failed. A whole chunk
-    /// that ends part way through a codepoint returns `bytes.len`; `done`
-    /// reports the difference.
-    pub fn feed(self: *Validator, bytes: []const u8) usize {
-        const s = scan(self.state, bytes);
-        if (s.at < bytes.len) {
-            self.state = failed;
-            return restart(s.at, s.state);
-        }
-        self.state = s.state;
-        return bytes.len;
-    }
-
-    /// Reports whether everything fed so far is a whole number of codepoints.
-    /// False at a failed validator, and false at a chunk boundary that split
-    /// one.
-    pub fn done(self: Validator) bool {
-        return self.state == initial;
-    }
-};
 
 /// Where a scan stopped, and the state it stopped in.
 const Scan = struct {
@@ -188,17 +184,17 @@ const Scan = struct {
 /// codepoint that the scan consumed but did not finish are not valid on their
 /// own, so they come off the count.
 fn restart(at: usize, state: State) usize {
-    return at - @min(@as(usize, partial(state)), at);
+    return at - @min(@as(usize, state.partial()), at);
 }
 
 fn scan(state: State, bytes: []const u8) Scan {
-    var s: u32 = state;
+    var s: u32 = @backingInt(state);
     var i: usize = 0;
     while (i + 32 <= bytes.len) : (i += 32) {
         // A chunk of ASCII needs no table, and a chunk that starts at a
         // character boundary ends at one, so the whole 32 bytes can be
         // skipped.
-        if (s == accept and isAscii(bytes[i..][0..32])) continue;
+        if (s == @backingInt(State.accept) and isAscii(bytes[i..][0..32])) continue;
         // Two chains over the chunk, the second starting from `sync` on the
         // last four bytes of the first. Four bytes is the longest codepoint,
         // so the overlap always lands on a boundary the second chain can
@@ -218,7 +214,7 @@ fn scan(state: State, bytes: []const u8) Scan {
         if (!rawOk(next)) break;
         s = next & 31;
     }
-    return .{ .at = i, .state = @intCast(s) };
+    return .{ .at = i, .state = @fromBackingInt(@intCast(s)) };
 }
 
 /// The transition with the state left unpacked, so the loops avoid a mask per
@@ -240,18 +236,18 @@ inline fn isAscii(bytes: *const [32]u8) bool {
 }
 
 test "step" {
-    try testing.expectEqual(initial, step(initial, 'a'));
-    try testing.expectEqual(initial, step(initial, 0x7F));
+    try testing.expectEqual(State.accept, State.init.step('a'));
+    try testing.expectEqual(State.accept, State.init.step(0x7F));
     // A continuation byte with nothing before it.
-    try testing.expect(!ok(step(initial, 0x80)));
+    try testing.expect(!State.init.step(0x80).ok());
     // A lead byte of a two-byte sequence, then its continuation.
-    const lead = step(initial, 0xC3);
-    try testing.expect(ok(lead));
-    try testing.expectEqual(1, partial(lead));
-    const whole = step(lead, 0xA9);
-    try testing.expect(ok(whole));
-    try testing.expectEqual(initial, whole);
-    try testing.expectEqual(0, partial(whole));
+    const lead = State.init.step(0xC3);
+    try testing.expect(lead.ok());
+    try testing.expectEqual(1, lead.partial());
+    const whole = lead.step(0xA9);
+    try testing.expect(whole.ok());
+    try testing.expectEqual(State.accept, whole);
+    try testing.expectEqual(0, whole.partial());
 }
 
 test "the four ways to be ill-formed" {
@@ -270,9 +266,9 @@ test "the four ways to be ill-formed" {
         "\xFF",
     };
     for (cases) |case| {
-        var s = initial;
-        for (case) |b| s = step(s, b);
-        try testing.expect(!ok(s));
+        var s: State = .init;
+        for (case) |b| s = s.step(b);
+        try testing.expect(!s.ok());
         try testing.expect(!validate(case));
     }
 }
@@ -347,45 +343,47 @@ test "the ASCII skip agrees with the table path" {
     }
 }
 
-test "Validator across a split codepoint" {
+test "one state across a split codepoint" {
     const text = "hello \xE4\xB8\xAD\xF0\x9F\xA6\x8E world";
     // Every split point, including ones inside a codepoint.
     for (0..text.len + 1) |cut| {
-        var validator: Validator = .init;
-        try testing.expectEqual(cut, validator.feed(text[0..cut]));
-        try testing.expectEqual(text.len - cut, validator.feed(text[cut..]));
-        try testing.expect(validator.done());
+        var state: State = .init;
+        try testing.expectEqual(cut, state.feed(text[0..cut]));
+        try testing.expectEqual(text.len - cut, state.feed(text[cut..]));
+        try testing.expect(state.complete());
     }
     // One byte at a time.
-    var validator: Validator = .init;
-    for (text) |b| try testing.expectEqual(1, validator.feed(&.{b}));
-    try testing.expect(validator.done());
+    var state: State = .init;
+    for (text) |b| try testing.expectEqual(1, state.feed(&.{b}));
+    try testing.expect(state.complete());
 }
 
-test "Validator reports a failure and stays failed" {
-    var validator: Validator = .init;
+test "a failure sticks" {
+    var state: State = .init;
     // Every byte is consumed: `E4 B8` is a valid start of a three-byte
-    // sequence, so the validator is part way through one, not failed.
-    try testing.expectEqual(5, validator.feed("abc\xE4\xB8"));
-    try testing.expect(!validator.done());
-    try testing.expectEqual(0, validator.feed("x"));
-    try testing.expect(!validator.done());
-    try testing.expectEqual(0, validator.feed("more text"));
-    try testing.expectEqual(0, validator.feed(""));
-    try testing.expect(!validator.done());
+    // sequence, so the state is part way through one, not failed.
+    try testing.expectEqual(5, state.feed("abc\xE4\xB8"));
+    try testing.expect(!state.complete());
+    try testing.expectEqual(0, state.feed("x"));
+    try testing.expect(!state.complete());
+    try testing.expectEqual(0, state.feed("more text"));
+    try testing.expectEqual(0, state.feed(""));
+    try testing.expect(!state.complete());
 }
 
-test "Validator: a chunk inside a codepoint is not done" {
-    var validator: Validator = .init;
-    try testing.expectEqual(2, validator.feed("\xE4\xB8"));
-    try testing.expect(!validator.done());
-    try testing.expectEqual(1, validator.feed("\xAD"));
-    try testing.expect(validator.done());
+test "a buffer that ends inside a codepoint is not complete" {
+    var state: State = .init;
+    try testing.expectEqual(2, state.feed("\xE4\xB8"));
+    try testing.expect(state.ok());
+    try testing.expect(!state.complete());
+    try testing.expectEqual(2, state.partial());
+    try testing.expectEqual(1, state.feed("\xAD"));
+    try testing.expect(state.complete());
 }
 
 test "the failed state absorbs every byte" {
     for (0..256) |b| {
-        try testing.expect(!ok(step(failed, @intCast(b))));
+        try testing.expect(!failed.step(@intCast(b)).ok());
     }
 }
 
@@ -423,8 +421,38 @@ test "agrees with the standard library" {
             // Anything at all.
             else => random.bytes(bytes),
         }
-        try testing.expectEqual(bruteMax(bytes), validUpTo(bytes));
-        try testing.expectEqual(bruteMax(bytes) == len, validate(bytes));
+        const want = bruteMax(bytes);
+        try testing.expectEqual(want, validUpTo(bytes));
+        try testing.expectEqual(want == len, validate(bytes));
+
+        // `step` byte by byte must end where the buffer forms end: a failed
+        // step at or after the last valid byte, and otherwise a state whose
+        // pending bytes are exactly what the prefix leaves off.
+        var state: State = .init;
+        var failed_at: ?usize = null;
+        for (bytes, 0..) |b, k| {
+            const next = state.step(b);
+            if (!next.ok()) {
+                failed_at = k;
+                break;
+            }
+            state = next;
+        }
+        if (failed_at) |k| {
+            try testing.expect(want <= k);
+        } else {
+            try testing.expectEqual(want + @as(usize, state.partial()), len);
+        }
+
+        // `feed` in two pieces agrees with the whole-buffer answer. A buffer
+        // that only ends part way through a codepoint consumes all of both
+        // pieces, so the completeness check is what settles it.
+        var fed: State = .init;
+        const half = len / 2;
+        const first = fed.feed(bytes[0..half]);
+        const second = fed.feed(bytes[half..]);
+        const whole = first == half and second == len - half and fed.complete();
+        try testing.expectEqual(want == len, whole);
     }
 }
 

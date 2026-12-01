@@ -27,7 +27,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Binary encoding](https://baskingspot.dev/stdx/#binary-encoding): `wire.Writer` writes integers, enums, and slices into caller-owned bytes, in big or little endian selected at comptime, with a reserved slot for a length or checksum written later.
 - [Base64](https://baskingspot.dev/stdx/#base64): `base64` encodes and decodes RFC 4648 with `standard`, `standard_no_pad`, `url_safe`, and `url_safe_no_pad`, using NEON or AVX2/AVX-512 when the build target has it.
 - [Base32](https://baskingspot.dev/stdx/#base32): a Crockford base32 codec for fixed-shape machine tokens. The decode itself is the validation, and every spelling outside the lowercase alphabet fails.
-- [UTF-8](https://baskingspot.dev/stdx/#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.Validator` carries the state across chunks, so a codepoint split between two reads is checked once.
+- [UTF-8](https://baskingspot.dev/stdx/#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](https://baskingspot.dev/stdx/#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks. `HostPort` splits `host:port` config text.
 - [UUIDs](https://baskingspot.dev/stdx/#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
 - [Timekeeping](https://baskingspot.dev/stdx/#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, RFC 3339 formatting, and a log rate limiter.
