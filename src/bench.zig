@@ -33,6 +33,7 @@ const static_map = @import("static_map_bench.zig");
 const swiss = @import("swiss/bench.zig");
 const time = @import("time_bench.zig");
 const ultraloglog = @import("ultraloglog_bench.zig");
+const utf8 = @import("utf8_bench.zig");
 const uuid = @import("Uuid_bench.zig");
 const wire = @import("wire_bench.zig");
 
@@ -65,6 +66,7 @@ pub fn benchmarkMain(b: *testingx.B) !void {
     try b.addMod(swiss);
     try b.addMod(time);
     try b.addMod(ultraloglog);
+    try b.addMod(utf8);
     try b.addMod(uuid);
     try b.addMod(wire);
 }

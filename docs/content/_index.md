@@ -22,6 +22,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Binary encoding](#binary-encoding): `wire.Writer` writes integers, enums, slices, and varints into caller-owned bytes, with the byte order fixed at comptime and a slot for a length or checksum written later; `wire.Reader` reads them back and can peek without consuming.
 - [Base64](#base64): the RFC 4648 codec at comptime: the four alphabets, exact lengths before the call, and a decode that is the validation. The kernels move a vector per instruction.
 - [Base32](#base32): a Crockford base32 codec for fixed-shape machine tokens. The decode itself is the validation, and every spelling outside the lowercase alphabet fails.
+- [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.Validator` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, and a log rate limiter.
@@ -104,6 +105,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | Module                                                       | Use it for                                                                                                                                                                        |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`base32`](api/#stdx.base32)                                 | Crockford base32 codec for fixed-shape machine tokens: lowercase-only `encode` and `decode`, where the decode is the validation.                                                  |
+| [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `Validator` for input read in pieces.                                                              |
 | [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four alphabets, `encode` and `decode` over caller-owned bytes, and vector kernels on aarch64.                                                                    |
 | [`bit_set`](api/#stdx.bit_set)                               | Fixed-capacity bitsets. `Scratch` resets without clearing the dirty backing words.                                                                                                |
 | [`bloom`](api/#stdx.bloom)                                   | Bloom filters with a fixed capacity.                                                                                                                                              |
@@ -700,6 +702,36 @@ The wire form is lowercase only. `encode` emits the lowercase Crockford alphabet
 ```zig
 {{ load_data(path="examples/base32_token.zig", format="plain") | trim_end }}
 ```
+
+# UTF-8
+
+`utf8` validates UTF-8 and reports where a sequence fails. The validator is a shift-DFA over one 1 KiB table. It needs no SIMD and no runtime dispatch, so every target gets the same code.
+
+`std.unicode.utf8ValidateSlice` answers one question about a whole buffer, and it answers with a `bool`. This module answers with a position, and it can stop in the middle of a buffer and continue in the next one.
+
+## Validate a buffer
+
+`utf8.validate` returns a `bool`. `utf8.validUpTo` returns the length of the longest valid prefix. A trailing partial codepoint does not count, so the result is the offset of the first byte of the first ill-formed sequence, and a valid buffer returns its own length.
+
+```zig
+{{ load_data(path="examples/utf8_validate.zig", format="plain") | trim_end }}
+```
+
+The benchmark rows in `src/utf8_bench.zig` put `validUpTo` ahead of `std.unicode.utf8ValidateSlice` on both shapes: 1.5 times the rate over ASCII and twice the rate over text with no ASCII in it, on a Neoverse-V3.
+
+## Carry the state across chunks
+
+`utf8.Validator` holds one byte of state between calls. `feed` returns the number of bytes it consumed. A result below the length of the chunk means a byte does not extend a well-formed sequence, and the validator stays failed. `done` reports whether everything fed so far ends on a character boundary.
+
+The state survives a chunk that ends inside a codepoint. A message read in pieces is checked as it arrives. No buffer holds the half of a codepoint, and no byte is checked twice.
+
+```zig
+{{ load_data(path="examples/utf8_stream.zig", format="plain") | trim_end }}
+```
+
+## Validate without transcoding
+
+This module validates and nothing else. It does not decode a codepoint, convert an encoding, or write a replacement character. For transcoding between UTF-8, UTF-16, UTF-32, and Latin-1, use `baskingspot/utf`.
 
 # IP addresses
 

@@ -16,6 +16,18 @@ reproduced in `LICENSE-ZIG`, per its terms.
 | `src/posix.zig`       | `std.Io.Threaded` (private `address4FromPosix` / `address4ToPosix`) | The `sockaddr_in` ↔ `Ip4Address` conversion: network-endian port, `@bitCast` octets.                                                                                            |
 | `src/stability.zig`   | `std.debug.SafetyLock`, Zig master after 0.16.0                     | Copied, plus a file comment and an `init` constant.                                                                                                                             |
 
+## UTF-8 shift-DFA
+
+Upstream: <https://orlp.net/blog/utf8-dfa/> (Orson Peters, "UTF-8 DFA").
+
+The 256-entry transition table and the two bit vectors that carry validity and
+the pending byte count in `src/utf8.zig` are transcribed from that post, which
+is the only published form of the packed encoding. The post states no license,
+and the constants are a bit-packing of the standard UTF-8 automaton rather than
+anything specific to the post's implementation. The snippet in the post is the
+shift and the two lookups. The API, the ASCII skip, the error position, and the
+resumable `Validator` are this repository's.
+
 ## rapidhash
 
 Upstream: https://github.com/Nicoshev/rapidhash (`rapidhash.h`, tag `rapidhash_v3`, commit `bc4b4ba`).

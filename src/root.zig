@@ -52,6 +52,7 @@ pub const time = @import("time.zig");
 pub const timers = @import("timers.zig");
 pub const ultraloglog = @import("ultraloglog.zig");
 pub const Uuid = @import("Uuid.zig");
+pub const utf8 = @import("utf8.zig");
 pub const wire = @import("wire.zig");
 
 /// Linux-only by design; the comptime branch prunes the import on other
