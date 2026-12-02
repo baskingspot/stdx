@@ -171,6 +171,10 @@ refactors do not need one unless they change how someone uses the package.
 Write from the user's side: what changed, and what they must do about it. Name
 the symbol, flag, or error. One line, under Added, Changed, Fixed, or Removed.
 
-To release, dispatch the repo's `release.yml` with the version. The workflow
-moves the Unreleased section into a dated heading, sets `.version` in
-`build.zig.zon`, commits, tags, and opens the GitHub release. Do not tag by hand.
+To release, run `release-prep.py VERSION` from `baskingspot/.github/scripts` in
+this repo, review the diff, commit it signed, and push. Then dispatch
+`release.yml` with the same version. The prep moves the Unreleased section into
+a dated heading, sets `.version` in `build.zig.zon`, and points the install
+command at the new tag. The workflow changes no files: it refuses a tag that
+exists or a section that does not, then tags the pushed commit and opens the
+release with that section as the body. Do not tag by hand.
