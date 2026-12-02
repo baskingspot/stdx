@@ -5,6 +5,8 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
 ### Added
 
 - `hash.crc32c`: CRC-32C (Castagnoli), one-shot with `hash` and resumable from a stored digest with `append`. SSE4.2 on x86-64, the ARMv8 CRC instructions on aarch64, and slice-by-16 tables elsewhere, picked from the target at compile time.

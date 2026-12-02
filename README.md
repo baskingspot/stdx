@@ -38,7 +38,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 ## Install
 
 ```sh
-zig fetch --save https://baskingspot.dev/stdx/v0.6.0.tar.gz
+zig fetch --save https://baskingspot.dev/stdx/v0.7.0.tar.gz
 ```
 
 Add the module to your build:
