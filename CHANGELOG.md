@@ -5,6 +5,10 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `net.Ip4Endpoint.fromSockaddrIn`: the inverse of `toSockaddrIn`, for a kernel `sockaddr.in` that a call such as `accept` or `getsockname` filled.
+
 ## [0.7.0] - 2026-12-02
 
 ### Added

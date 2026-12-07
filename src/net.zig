@@ -599,7 +599,8 @@ test Prefix4 {
 /// `std.Io.net.Ip4Address`, and small enough for a per-connection record.
 /// The type exists because std's cannot be extended, and `toSockaddrIn`
 /// needs a receiver: the kernel struct that `bind(2)` and `connect(2)`
-/// take, port in network order. The rest is the conversions and port
+/// take, port in network order. `fromSockaddrIn` converts one back, for the
+/// struct a kernel call filled. The rest is the conversions and port
 /// helpers around it.
 pub const Ip4Endpoint = struct {
     bytes: [4]u8,
@@ -638,6 +639,17 @@ pub const Ip4Endpoint = struct {
         return .{
             .port = mem.nativeToBig(u16, self.port),
             .addr = @bitCast(self.bytes),
+        };
+    }
+
+    /// The endpoint a kernel `sockaddr.in` names, the inverse of
+    /// `toSockaddrIn`: the port arrives in network order and the address as
+    /// one big-endian word. The `family` field is not checked; the caller
+    /// picks the type.
+    pub fn fromSockaddrIn(addr: posix.sockaddr.in) Ip4Endpoint {
+        return .{
+            .bytes = @bitCast(addr.addr),
+            .port = mem.bigToNative(u16, addr.port),
         };
     }
 
@@ -730,10 +742,12 @@ test Ip4Endpoint {
         &Ip4Endpoint.fromStd(std_addr).bytes,
     );
 
-    // The sockaddr: port network-endian, octets in place.
+    // The sockaddr: port network-endian, octets in place, and the
+    // conversion back recovers the endpoint.
     const in = parsed.toSockaddrIn();
     try testing.expectEqual(mem.nativeToBig(u16, 6666), in.port);
     try testing.expectEqualSlices(u8, &parsed.bytes, mem.asBytes(&in.addr));
+    try testing.expectEqual(parsed, Ip4Endpoint.fromSockaddrIn(in));
 
     // toIp4 drops the port; withPort replaces it.
     try testing.expect(parsed.toIp4().eql(Ip4.parseComptime("10.1.2.3")));
