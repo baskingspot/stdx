@@ -541,3 +541,12 @@ test tokenizeWords {
 pub fn isShellNameByte(byte: u8) bool {
     return std.ascii.isAlphanumeric(byte) or byte == '_' or byte == '.';
 }
+
+test isShellNameByte {
+    for ([_]u8{ 'a', 'Z', '0', '9', '_', '.' }) |byte| {
+        try testing.expect(isShellNameByte(byte));
+    }
+    for ([_]u8{ ' ', '-', '/', '$', '\n', 0xc3, 0 }) |byte| {
+        try testing.expect(!isShellNameByte(byte));
+    }
+}
