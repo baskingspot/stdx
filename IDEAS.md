@@ -710,3 +710,35 @@ the serializers; darwin (the module is pruned like `slot_ring`); logfmt
 quoting of `"` and newlines inside a field, which handoff and exosphere both
 leave raw and this prototype matches byte for byte so a consumer swap does
 not change output.
+
+### Settled 2026-12-08: safety-gated Singleton, `stdx.json`, futex wake, and benchmarks
+
+Review and benchmarking on Neoverse-V3 reshaped the branch before merge:
+
+- `Singleton` drops `up: atomic.Value(bool)` and the `std.log.defaultLog`
+  fallback. `tracks_init = builtin.mode.runtimeSafety() or builtin.is_test`:
+  in non-test ReleaseFast `initialized` is `void` (zero overhead; filtered
+  calls match `Logger` at 2.0 ns/op); in Debug/ReleaseSafe uninitialized
+  calls panic with the method name; in `builtin.is_test` uninitialized
+  producer calls serialize into a stack buffer and discard with no leaks.
+- Extracted `src/json.zig` (`writeString`, `writeStringLimited`,
+  `writeEscaped`, `writeEscapedLimited`, `comptimeString`, `StringWriter`)
+  with `std.simd.suggestVectorLength(u8)` capped at 16 bytes (Neoverse-V3
+  suggests 32 via SVE, which regressed short/escaped strings from 65 ns to
+  97 ns) and bulk non-ASCII validation through `stdx.utf8.validUpTo`.
+  `LogFormatJsonWarm` dropped from 234 ns to 69 ns (matching logfmt at
+  67–68 ns); `LogRoundTripJson` dropped from 215 ns to 77 ns.
+- Added `Options.trace` comptime gate, `Limited`/`limit` output-byte caps,
+  logfmt string escaping through `stdx.json`, `.wake = .futex` consumer
+  methods (`waitForData`, `requestShutdown`, `isShutdown`), `slot_size >=
+  256` comptime check, eventfd/futex/multithread tests, and guide docs.
+
+Future follow-ups noted by Matt (2026-12-08):
+
+- Runtime-selectable format: `Options.format` is comptime today (one
+  serializer compiled in), while `level` changes at runtime. A CLI or
+  config-flag consumer that wants `--log-format=json|...` at runtime will
+  eventually want either a runtime-format mode or a runtime variant.
+- Naming of `.logfmt`: the format is ANSI-colored pretty dev output, not
+  plain logfmt. Consider renaming it (for example `.pretty` or `.console`)
+  before locking the 1.0 API.

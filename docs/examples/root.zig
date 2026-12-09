@@ -33,8 +33,20 @@ pub const hash_keyed_map = @import("hash_keyed_map.zig");
 pub const heap_bump_values = @import("heap_bump_values.zig");
 pub const heap_slab_records = @import("heap_slab_records.zig");
 pub const intern_pool = @import("intern_pool.zig");
+pub const json_string = @import("json_string.zig");
 pub const jsonc_config = @import("jsonc_config.zig");
 pub const jsonc_diagnostics = @import("jsonc_diagnostics.zig");
+// log is Linux only, because its transport (`slot_ring`) is.
+const log_singleton_example = @import("log_singleton.zig");
+const log_structured_example = @import("log_structured.zig");
+pub const log_singleton = if (builtin.os.tag == .linux)
+    log_singleton_example
+else
+    struct {};
+pub const log_structured = if (builtin.os.tag == .linux)
+    log_structured_example
+else
+    struct {};
 pub const lru_cache = @import("lru_cache.zig");
 pub const mem_secret = @import("mem_secret.zig");
 pub const mem_words = @import("mem_words.zig");

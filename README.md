@@ -32,8 +32,8 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [UUIDs](https://baskingspot.dev/stdx/#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
 - [Timekeeping](https://baskingspot.dev/stdx/#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, RFC 3339 formatting, and a log rate limiter.
 - [Timers](https://baskingspot.dev/stdx/#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
-- [Logging transport](https://baskingspot.dev/stdx/#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer. Producers never block, and a refused claim drops the new message.
-- [Small modules](https://baskingspot.dev/stdx/#small-modules): a bounded writer, rapidhash and CRC-32C, the heap pools and bump arena, fixed-size byte values, secure random, and buffered stdio.
+- [Logging transport](https://baskingspot.dev/stdx/#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
+- [Small modules](https://baskingspot.dev/stdx/#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools and bump arena, fixed-size byte values, secure random, and buffered stdio.
 
 ## Install
 

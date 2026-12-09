@@ -7,6 +7,8 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
+- `json`: single-pass JSON string encoding (`writeString`, `writeStringLimited`, `writeEscaped`, `writeEscapedLimited`, `comptimeString`, and streaming `StringWriter`) with 16-byte SIMD ASCII scanning, bulk UTF-8 validation through `stdx.utf8`, `\uFFFD` replacement for ill-formed UTF-8, and output-byte caps on codepoint boundaries.
+- `log`: structured logging over `slot_ring.Mpsc`. `Logger(options)` is a value type whose producers never block; a full ring refuses the new entry and counts it. `Singleton(options)` puts one instance behind free functions and `stdLogFn`, which installs as `std_options.logFn` to route `std.log` through the same sink. Entries are JSON or logfmt, chosen at compile time; `Options.trace` gates `.trace` call sites at compile time; `limit` caps serialized field bytes on UTF-8 codepoint boundaries; a thread calls `setTimestamp` once per tick, and a cold thread reads `.real` itself.
 - `net.Ip4Endpoint.fromSockaddrIn`: the inverse of `toSockaddrIn`, for a kernel `sockaddr.in` that a call such as `accept` or `getsockname` filled.
 - `set.Growing`: the set vocabulary and algebra over `std.hash_map.HashMapUnmanaged`, for a key count that is known only at runtime. `Custom`, `Auto`, and `String` match the bounded constructors. `add` and `unite` take the allocator, `empty` holds no storage, and `deinit` frees the table. One algebra serves both forms, so they answer alike on the same keys.
 - `mem.findWord` and `mem.tokenizeWords`: a whole-word search and a word walk, where the caller supplies the byte class that continues a word. `mem.isShellNameByte` is the class for shell names, so `source_env` is not a mention of `source` and `realpath.dirname` is one name.
@@ -25,7 +27,6 @@ All notable changes to stdx are recorded here. The format follows
 - `wire`: `append` and `read` take a packed struct as its backing integer, so a flags byte or a bitfield has one store and no padding.
 - `wire`: `Writer.appendSliceEndian` and `Reader.readSliceEndian` write and read a run of integers or packed structs in the byte order, where `appendSlice` would copy bytes. `readSliceEndian` fills a buffer the caller owns.
 - `wire`: `Writer.undo` drops the last `n` bytes from the output, for a field the caller writes and then decides against.
-- `log`: structured logging over `slot_ring.Mpsc`. `Logger(options)` is a value type whose producers never block; a full ring refuses the new entry and counts it. `Singleton(options)` puts one instance behind free functions and `stdLogFn`, which installs as `std_options.logFn` to route `std.log` through the same sink. Entries are JSON or logfmt, chosen at compile time; a thread calls `setTimestamp` once per tick, and a cold thread reads `.real` itself.
 
 ## [0.6.0] - 2026-11-16
 
