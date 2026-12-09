@@ -17,10 +17,10 @@
 //!
 //! Timestamps come from the caller. A thread calls `setTimestamp` once
 //! per tick with its own cached sample, and the entries it emits carry
-//! that sample. A thread that never set one reads `.real` directly, so
-//! an unset timestamp is correct, only slower. No clock call happens on
-//! the warm path, and a worker's entry carries the same sample its loop
-//! acted on.
+//! that sample. A thread that never set one calls `Options.timestamp`
+//! (or reads `.real` directly when it is null), so an unset timestamp
+//! is correct, only slower. No clock call happens on the warm path, and
+//! a worker's entry carries the same sample its loop acted on.
 //!
 //! The `std.log` hook maps std's four levels onto `error`, `warn`,
 //! `info`, and `debug`, keeps the scope tag, and renders the format
@@ -135,7 +135,8 @@ pub fn clearThreadId() void {
 }
 
 /// The emitting thread's cached timestamp, set by `setTimestamp` once
-/// per tick. Zero means never set: the read falls back to `.real`.
+/// per tick. Zero means never set: the read falls back to
+/// `Options.timestamp`, or `.real` when it is null.
 threadlocal var thread_timestamp: Io.Timestamp = .zero;
 
 /// Store the calling thread's timestamp. A loop calls this once per
@@ -146,8 +147,8 @@ pub fn setTimestamp(ts: Io.Timestamp) void {
     thread_timestamp = ts;
 }
 
-/// Clear the calling thread's cached timestamp so later entries read
-/// `.real` directly.
+/// Clear the calling thread's cached timestamp so later entries fall
+/// back to `Options.timestamp` (or `.real` when it is null).
 pub fn clearTimestamp() void {
     thread_timestamp = .zero;
 }
@@ -522,6 +523,7 @@ pub fn Singleton(comptime options: Options) type {
         pub fn deinit(gpa: Allocator) void {
             requireInit("deinit");
             if (comptime tracks_init) initialized = false;
+            if (comptime builtin.is_test) test_level.store(.info, .monotonic);
             instance.deinit(gpa);
         }
 
@@ -786,7 +788,7 @@ pub fn Singleton(comptime options: Options) type {
         }
 
         /// Clear the calling thread's cached timestamp so later entries
-        /// read `.real` directly.
+        /// fall back to `Options.timestamp` (or `.real` when null).
         pub fn clearTimestamp() void {
             thread_timestamp = .zero;
         }
