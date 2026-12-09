@@ -3,11 +3,11 @@
 //!
 //! Two layers. `Logger(options)` is the value type: the caller owns an
 //! instance, owns its ring, and drains it from the loop it already runs.
-//! `singleton(options)` puts the same type behind a namespace with one
+//! `Singleton(options)` puts the same type behind a namespace with one
 //! global instance and free functions, so a call site reads
-//! `log.info(.server, "listening", .{ .addr = addr })` like `std.log`,
-//! and `singleton.stdLogFn` installs as `std_options.logFn` to route
-//! std's own logging through the same sink.
+//! `log.scoped(.server).info("listening", .{ .addr = addr })` like
+//! `std.log`, and `Singleton.stdLogFn` installs as `std_options.logFn`
+//! to route std's own logging through the same sink.
 //!
 //! A producer never blocks. It claims a slot of a `slot_ring.Mpsc`,
 //! serializes the entry into it, and commits. A full ring refuses the
@@ -25,8 +25,7 @@
 //! The `std.log` hook maps std's four levels onto `error`, `warn`,
 //! `info`, and `debug`, keeps the scope tag, and renders the format
 //! string into the entry's message. Key/value fields come only from the
-//! direct API: a format string has no field names. Before the singleton
-//! installs, the hook forwards to `std.log.defaultLog`.
+//! direct API: a format string has no field names.
 //!
 //! Linux only, because the transport is.
 
@@ -35,14 +34,20 @@ const assert = std.debug.assert;
 const Io = std.Io;
 const testing = std.testing;
 const atomic = std.atomic;
+const linux = std.os.linux;
+const math = std.math;
 const mem = std.mem;
 const json = std.json;
 const time = std.time;
-const unicode = std.unicode;
-const linux = std.os.linux;
+const Thread = std.Thread;
+const Allocator = mem.Allocator;
+const builtin = @import("builtin");
 
+const jsonx = @import("json.zig");
 const slot_ring = @import("slot_ring.zig");
 const timex = @import("time.zig");
+
+const tracks_init = builtin.mode.runtimeSafety() or builtin.is_test;
 
 /// Log levels, severity-ordered for the numeric runtime filter.
 pub const Level = enum(u8) {
@@ -72,14 +77,34 @@ pub const Level = enum(u8) {
 pub const Format = enum { json, logfmt };
 
 /// Comptime configuration. The format picks a serializer at compile
-/// time; the ring fields are `slot_ring.Mpsc`'s own.
+/// time, `trace` gates `.trace` call sites at compile time, and the
+/// ring fields are `slot_ring.Mpsc`'s own.
 // ast-grep-ignore: public-struct-field-default -- comptime config: call sites override one knob
 pub const Options = struct {
     format: Format = .json,
+    /// Enable `.trace` call sites. When false, `trace(...)` compiles
+    /// out before evaluating field formatting or touching the ring.
+    trace: bool = false,
     ring: slot_ring.Options = .{ .wake = .eventfd },
 };
 
-/// Runtime configuration for `init`, and for `singleton.init`.
+/// A byte slice whose serialized output is capped at `max_bytes` bytes
+/// inside the serializer, on a UTF-8 codepoint boundary. Use for
+/// untrusted or unbounded fields so escaping expansion (up to 6x in
+/// JSON) cannot overflow the fixed ring slot.
+pub const Limited = struct {
+    bytes: []const u8,
+    max_bytes: usize,
+};
+
+/// Wrap `bytes` so the serializer emits at most `max_bytes` encoded
+/// bytes (excluding the enclosing quotes), stopping on a UTF-8
+/// codepoint boundary.
+pub fn limit(bytes: []const u8, max_bytes: usize) Limited {
+    return .{ .bytes = bytes, .max_bytes = max_bytes };
+}
+
+/// Runtime configuration for `init`, and for `Singleton.init`.
 pub const Config = struct {
     /// Where the consumer writes drained entries. The writer is borrowed
     /// and must outlive every drain.
@@ -110,10 +135,17 @@ pub fn clearThreadId() void {
 threadlocal var thread_timestamp: Io.Timestamp = .zero;
 
 /// Store the calling thread's timestamp. A loop calls this once per
-/// iteration with the sample it already took, and every entry the thread
-/// emits carries that sample.
+/// iteration with the sample it already took (for example from
+/// `time.WallFromAwake.toWall`), and every entry the thread emits
+/// carries that sample.
 pub fn setTimestamp(ts: Io.Timestamp) void {
     thread_timestamp = ts;
+}
+
+/// Clear the calling thread's cached timestamp so later entries read
+/// `.real` directly.
+pub fn clearTimestamp() void {
+    thread_timestamp = .zero;
 }
 
 inline fn timestamp() Io.Timestamp {
@@ -132,6 +164,10 @@ pub fn Logger(comptime options: Options) type {
             @compileError("log.Logger: the drain owns its read position, " ++
                 "so on_full must be .drop_new");
         }
+        if (options.ring.slot_size < 256) {
+            @compileError("log.Logger: slot_size must be at least 256 bytes " ++
+                "so the truncation marker always fits");
+        }
     }
 
     return struct {
@@ -141,6 +177,7 @@ pub fn Logger(comptime options: Options) type {
         /// `payload_size`.
         pub const Ring = slot_ring.Mpsc(options.ring);
         pub const payload_size = Ring.payload_size;
+        pub const trace_enabled = options.trace;
 
         ring: Ring,
         level: atomic.Value(Level),
@@ -157,7 +194,7 @@ pub fn Logger(comptime options: Options) type {
         /// and ignored by the others.
         pub fn init(
             self: *Self,
-            gpa: mem.Allocator,
+            gpa: Allocator,
             io: Io,
             num_slots: usize,
             config: Config,
@@ -174,7 +211,7 @@ pub fn Logger(comptime options: Options) type {
         }
 
         /// Free the ring. Requires no producers, consumer, or leases.
-        pub fn deinit(self: *Self, gpa: mem.Allocator) void {
+        pub fn deinit(self: *Self, gpa: Allocator) void {
             self.ring.deinit(gpa);
             self.* = undefined;
         }
@@ -248,6 +285,7 @@ pub fn Logger(comptime options: Options) type {
             comptime msg: []const u8,
             args: anytype,
         ) void {
+            if (comptime !options.trace) return;
             self.emit(scope, .trace, msg, args);
         }
 
@@ -276,6 +314,7 @@ pub fn Logger(comptime options: Options) type {
             msg: []const u8,
             args: anytype,
         ) void {
+            if (comptime level == .trace and !options.trace) return;
             if (@backingInt(level) > @backingInt(self.level.load(.monotonic))) return;
 
             const ts = timestamp();
@@ -288,11 +327,13 @@ pub fn Logger(comptime options: Options) type {
                 return;
             };
             var w = lease.writer();
-            self.serializeEntry(scope, level, msg, ts, args, &w) catch {
+            serializeEntry(options.format, self.start, scope, level, msg, ts, args, &w) catch {
                 // The entry outgrew its slot: emit a marker instead of
                 // dropping it silently. The marker is tiny, so it fits.
                 w = lease.writer();
-                self.serializeEntry(
+                serializeEntry(
+                    options.format,
+                    self.start,
                     scope,
                     .@"error",
                     "log entry truncated",
@@ -310,21 +351,6 @@ pub fn Logger(comptime options: Options) type {
             if (comptime level == .panic) @panic(msg);
         }
 
-        fn serializeEntry(
-            self: *const Self,
-            comptime scope: ?@EnumLiteral(),
-            comptime level: Level,
-            msg: []const u8,
-            ts: Io.Timestamp,
-            args: anytype,
-            w: *Io.Writer,
-        ) Io.Writer.Error!void {
-            return switch (options.format) {
-                .json => serializeJson(scope, level, msg, ts, args, w),
-                .logfmt => serializeLogfmt(self.start, scope, level, msg, ts, args, w),
-            };
-        }
-
         /// One entry, newline included, formatted into `buf` and never
         /// queued: for a writer that must not touch the ring or stdio (a
         /// watchdog's last line). Ignores the level filter. An entry
@@ -338,7 +364,9 @@ pub fn Logger(comptime options: Options) type {
         ) []const u8 {
             assert(buf.len > 1);
             var w: Io.Writer = .fixed(buf);
-            self.serializeEntry(
+            serializeEntry(
+                options.format,
+                self.start,
                 null,
                 level,
                 msg,
@@ -418,6 +446,30 @@ pub fn Logger(comptime options: Options) type {
             comptime assert(options.ring.wake == .eventfd);
             self.ring.disarmDoorbell();
         }
+
+        /// Park the consumer thread until a committed entry is ready at
+        /// the read position or `requestShutdown` is called. Returns
+        /// true when data may be available, false on shutdown. `.futex`
+        /// only.
+        pub fn waitForData(self: *Self) bool {
+            comptime assert(options.ring.wake == .futex);
+            return self.ring.waitForData(self.read_head);
+        }
+
+        /// Signal a `.futex` consumer thread to wake and exit after
+        /// draining remaining entries. Call after every producer has
+        /// finished. `.futex` only.
+        pub fn requestShutdown(self: *Self) void {
+            comptime assert(options.ring.wake == .futex);
+            self.ring.requestShutdown();
+        }
+
+        /// Reports whether `requestShutdown` has been called. `.futex`
+        /// only.
+        pub fn isShutdown(self: *const Self) bool {
+            comptime assert(options.ring.wake == .futex);
+            return self.ring.isShutdown();
+        }
     };
 }
 
@@ -425,33 +477,51 @@ pub fn Logger(comptime options: Options) type {
 /// instantiation per distinct `options`, so two call sites that ask for
 /// the same configuration share one instance.
 ///
-/// Install before any thread that logs, and tear down only after they
-/// join. Calls before `init` and after `deinit` forward to
-/// `std.log.defaultLog`, so a program that never installs gets std's own
-/// output instead of silence.
+/// Call `init` before logging or spawning threads, and `deinit` only
+/// after every producer thread has joined. In safety-checked builds
+/// (Debug and ReleaseSafe), logging before `init` panics with an
+/// explicit message; in ReleaseFast, the check compiles out completely.
+/// Under `zig build test`, uninitialized producer calls serialize into
+/// a stack buffer and discard so unit tests exercise field formatters
+/// without leaking memory or file descriptors; tests that assert on
+/// output call `init` and `deinit` themselves.
 pub fn Singleton(comptime options: Options) type {
     return struct {
         const Log = Logger(options);
 
-        var instance: Log = undefined;
-        var up: atomic.Value(bool) = .init(false);
+        pub const payload_size = Log.payload_size;
+        pub const trace_enabled = Log.trace_enabled;
 
-        /// Initialize the global instance. Installing after a thread
-        /// starts is the caller's bug, not a supported state.
-        pub fn init(gpa: mem.Allocator, io: Io, num_slots: usize, config: Config) !void {
+        var instance: Log = undefined;
+        var initialized: if (tracks_init) bool else void = if (tracks_init) false else {};
+
+        /// Initialize the global instance. Call once before logging or
+        /// spawning threads.
+        pub fn init(gpa: Allocator, io: Io, num_slots: usize, config: Config) !void {
+            if (comptime tracks_init) {
+                if (initialized) {
+                    @panic("stdx.log.Singleton.init called twice without deinit");
+                }
+            }
             try instance.init(gpa, io, num_slots, config);
-            up.store(true, .release);
+            if (comptime tracks_init) initialized = true;
         }
 
-        /// Tear the global instance down. Later calls forward to
-        /// `std.log.defaultLog` until the next install.
-        pub fn deinit(gpa: mem.Allocator) void {
-            up.store(false, .release);
+        /// Tear the global instance down. Call only after every
+        /// producer thread has joined.
+        pub fn deinit(gpa: Allocator) void {
+            requireInit("deinit");
+            if (comptime tracks_init) initialized = false;
             instance.deinit(gpa);
         }
 
-        fn installed() bool {
-            return up.load(.acquire);
+        inline fn requireInit(comptime caller: []const u8) void {
+            if (comptime tracks_init) {
+                if (!initialized) {
+                    @panic("stdx.log.Singleton." ++ caller ++
+                        " called before init(); call init() before logging or spawning threads");
+                }
+            }
         }
 
         pub fn panic(comptime msg: []const u8, args: anytype) void {
@@ -478,6 +548,7 @@ pub fn Singleton(comptime options: Options) type {
         }
 
         pub fn trace(comptime msg: []const u8, args: anytype) void {
+            if (comptime !options.trace) return;
             emit(null, .trace, msg, args);
         }
 
@@ -509,6 +580,7 @@ pub fn Singleton(comptime options: Options) type {
                 }
 
                 pub fn trace(comptime msg: []const u8, args: anytype) void {
+                    if (comptime !options.trace) return;
                     emit(scope, .trace, msg, args);
                 }
             };
@@ -520,26 +592,28 @@ pub fn Singleton(comptime options: Options) type {
             msg: []const u8,
             args: anytype,
         ) void {
-            if (!installed()) {
-                fallback(level, scope, msg);
-                if (comptime level == .panic) @panic(msg);
-                return;
+            if (comptime level == .trace and !options.trace) return;
+            if (comptime builtin.is_test) {
+                if (!initialized) {
+                    var scratch: [Log.payload_size]u8 = undefined;
+                    var w: Io.Writer = .fixed(&scratch);
+                    serializeEntry(
+                        options.format,
+                        .zero,
+                        scope,
+                        level,
+                        msg,
+                        timestamp(),
+                        args,
+                        &w,
+                    ) catch {}; // ziglint-ignore: Z026
+                    if (comptime level == .panic) @panic(msg);
+                    return;
+                }
+            } else {
+                requireInit("emit");
             }
             instance.emit(scope, level, msg, args);
-        }
-
-        /// Before install, and after teardown: std's own output, with
-        /// the message only. The fields belong to the structured path,
-        /// and std.log takes a format string, not a tuple.
-        fn fallback(comptime level: Level, comptime scope: ?@EnumLiteral(), msg: []const u8) void {
-            const mapped: std.log.Level = switch (level) {
-                .panic, .@"error" => .err,
-                .warn => .warn,
-                .info => .info,
-                .debug, .trace => .debug,
-            };
-            if (comptime !std.log.logEnabled(mapped, scope orelse .default)) return;
-            std.log.defaultLog(mapped, scope orelse .default, "{s}", .{msg});
         }
 
         /// The `std.log` hook. Install it as
@@ -548,23 +622,46 @@ pub fn Singleton(comptime options: Options) type {
         /// std's levels map to `error`, `warn`, `info`, and `debug`; the
         /// scope tag passes through, so `std.log.scoped(.foo)` keeps its
         /// tag; the format string renders into the entry's message,
-        /// truncated with an ellipsis if it does not fit. Before install
-        /// it forwards to `std.log.defaultLog`, which is exactly what
-        /// would have run without the hook.
+        /// truncated with an ellipsis if it does not fit.
         pub fn stdLogFn(
             comptime level: std.log.Level,
             comptime scope: @EnumLiteral(),
             comptime fmt: []const u8,
             args: anytype,
         ) void {
-            if (!installed()) return std.log.defaultLog(level, scope, fmt, args);
-
             const mapped: Level = switch (level) {
                 .err => .@"error",
                 .warn => .warn,
                 .info => .info,
                 .debug => .debug,
             };
+
+            if (comptime builtin.is_test) {
+                if (!initialized) {
+                    var msg_buf: [512]u8 = undefined;
+                    var mw: Io.Writer = .fixed(&msg_buf);
+                    mw.print(fmt, args) catch {}; // ziglint-ignore: Z026
+                    var scratch: [Log.payload_size]u8 = undefined;
+                    var w: Io.Writer = .fixed(&scratch);
+                    serializeEntry(
+                        options.format,
+                        .zero,
+                        scope,
+                        mapped,
+                        mw.buffered(),
+                        timestamp(),
+                        .{},
+                        &w,
+                    ) catch {}; // ziglint-ignore: Z026
+                    return;
+                }
+            } else {
+                requireInit("stdLogFn");
+            }
+
+            // Skip formatting the std.log message when the runtime
+            // level filter will drop the entry anyway.
+            if (@backingInt(mapped) > @backingInt(instance.level.load(.monotonic))) return;
 
             // A long argument leaves the head of the line: the failed
             // format keeps what fit, and the last three bytes become an
@@ -582,57 +679,99 @@ pub fn Singleton(comptime options: Options) type {
             instance.logFormatted(mapped, scope, w.buffered());
         }
 
-        /// Drain the global instance; a no-op before install.
         pub fn drain() void {
-            if (installed()) instance.drain();
+            requireInit("drain");
+            instance.drain();
         }
 
         pub fn setLevel(level: Level) void {
-            if (installed()) instance.setLevel(level);
+            requireInit("setLevel");
+            instance.setLevel(level);
         }
 
         pub fn getLevel() Level {
-            return if (installed()) instance.getLevel() else .info;
+            requireInit("getLevel");
+            return instance.getLevel();
         }
 
         pub fn dropped() u64 {
-            return if (installed()) instance.dropped() else 0;
+            requireInit("dropped");
+            return instance.dropped();
         }
 
         pub fn hasUndrained() bool {
-            return if (installed()) instance.hasUndrained() else false;
+            requireInit("hasUndrained");
+            return instance.hasUndrained();
         }
 
         pub fn pollFd() i32 {
-            if (!installed()) return -1;
+            requireInit("pollFd");
             return instance.pollFd();
         }
 
         pub fn armDoorbell() void {
-            if (installed()) instance.armDoorbell();
+            requireInit("armDoorbell");
+            instance.armDoorbell();
         }
 
         pub fn disarmDoorbell() void {
-            if (installed()) instance.disarmDoorbell();
+            requireInit("disarmDoorbell");
+            instance.disarmDoorbell();
+        }
+
+        pub fn waitForData() bool {
+            requireInit("waitForData");
+            return instance.waitForData();
+        }
+
+        pub fn requestShutdown() void {
+            requireInit("requestShutdown");
+            instance.requestShutdown();
+        }
+
+        pub fn isShutdown() bool {
+            requireInit("isShutdown");
+            return instance.isShutdown();
         }
 
         /// The watchdog's path: one line, formatted into the caller's
-        /// buffer, never queued. Requires the instance: it needs the
-        /// start time that `init` recorded.
+        /// buffer, never queued.
         pub fn formatLine(
             comptime level: Level,
             msg: []const u8,
             args: anytype,
             buf: []u8,
         ) []const u8 {
-            assert(installed());
+            requireInit("formatLine");
             return instance.formatLine(level, msg, args, buf);
+        }
+
+        /// Wrap `bytes` so the serializer emits at most `max_bytes`
+        /// encoded bytes on a UTF-8 codepoint boundary.
+        pub fn limit(bytes: []const u8, max_bytes: usize) Limited {
+            return .{ .bytes = bytes, .max_bytes = max_bytes };
         }
 
         /// The calling thread's cached timestamp, the same value the
         /// instance methods read.
         pub fn setTimestamp(ts: Io.Timestamp) void {
             thread_timestamp = ts;
+        }
+
+        /// Clear the calling thread's cached timestamp so later entries
+        /// read `.real` directly.
+        pub fn clearTimestamp() void {
+            thread_timestamp = .zero;
+        }
+
+        /// Register the calling thread's identity in log output.
+        pub fn setThreadId(id: u16) void {
+            thread_id = id;
+        }
+
+        /// Clear the calling thread's identity.
+        pub fn clearThreadId() void {
+            thread_id = null;
         }
     };
 }
@@ -667,12 +806,29 @@ fn ScopedLogger(comptime LoggerType: type, comptime scope: @EnumLiteral()) type 
         }
 
         pub fn trace(self: Self, comptime msg: []const u8, args: anytype) void {
+            if (comptime !LoggerType.trace_enabled) return;
             self.logger.trace(scope, msg, args);
         }
     };
 }
 
 // Serialization: JSON and logfmt, chosen at compile time by `Options`.
+
+fn serializeEntry(
+    comptime format: Format,
+    start: Io.Timestamp,
+    comptime scope: ?@EnumLiteral(),
+    comptime level: Level,
+    msg: []const u8,
+    ts: Io.Timestamp,
+    args: anytype,
+    w: *Io.Writer,
+) Io.Writer.Error!void {
+    return switch (format) {
+        .json => serializeJson(scope, level, msg, ts, args, w),
+        .logfmt => serializeLogfmt(start, scope, level, msg, ts, args, w),
+    };
+}
 
 /// JSON: {"time":1737907200000,"level":"info","scope":"server","tid":1,
 /// "message":"active","slot":12}
@@ -684,101 +840,169 @@ fn serializeJson(
     args: anytype,
     w: *Io.Writer,
 ) Io.Writer.Error!void {
-    var jw: json.Stringify = .{ .writer = w, .options = .{} };
-    try jw.beginObject();
-    try jw.objectField("time");
-    try jw.write(ts.toMilliseconds());
-    try jw.objectField("level");
-    try jw.write(@tagName(level));
-    if (scope) |s| {
-        try jw.objectField("scope");
-        try jw.write(@tagName(s));
-    }
+    const level_and_scope = comptime ",\"level\":" ++ jsonx.comptimeString(@tagName(level)) ++
+        if (scope) |s| ",\"scope\":" ++ jsonx.comptimeString(@tagName(s)) else "";
+
+    try w.writeAll("{\"time\":");
+    try writeDecimal(w, timestampToMillis(ts));
     if (thread_id) |tid| {
-        try jw.objectField("tid");
-        try jw.write(tid);
+        try w.writeAll(comptime level_and_scope ++ ",\"tid\":");
+        try writeDecimal(w, tid);
+        try w.writeAll(",\"message\":");
+    } else {
+        try w.writeAll(comptime level_and_scope ++ ",\"message\":");
     }
-    try jw.objectField("message");
-    try writeJsonString(&jw, msg);
+    try jsonx.writeString(w, msg);
 
     const args_info = @typeInfo(@TypeOf(args)).@"struct";
     inline for (args_info.field_names) |field_name| {
-        try jw.objectField(field_name);
-        try writeJsonValue(&jw, @field(args, field_name));
+        try w.writeAll(comptime "," ++ jsonx.comptimeString(field_name) ++ ":");
+        try writeJsonValue(w, @field(args, field_name));
     }
 
-    try jw.endObject();
+    try w.writeByte('}');
 }
 
-/// Write a value in JSON form. Types with a format method render
-/// JSON-safe text (addresses, codes), so they are quoted like strings.
-fn writeJsonValue(jw: *json.Stringify, value: anytype) json.Stringify.Error!void {
+/// Write a value in JSON form directly to `w`. Common field types take
+/// zero-overhead direct paths; strings and format methods go through
+/// `stdx.json`; nested structs, floats, and non-byte slices fall back
+/// to `std.json.Stringify`.
+fn writeJsonValue(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
     const T = @TypeOf(value);
     const type_info = @typeInfo(T);
-    if (type_info == .optional) {
+    if (T == Limited) {
+        try jsonx.writeStringLimited(w, value.bytes, value.max_bytes);
+    } else if (type_info == .optional) {
         if (value) |v| {
-            try writeJsonValue(jw, v);
+            try writeJsonValue(w, v);
         } else {
-            try jw.write(null);
+            try w.writeAll("null");
         }
     } else if (comptime hasFormatMethod(T)) {
-        try jw.print("\"{f}\"", .{value});
+        try writeJsonFormatted(w, value);
+    } else if (type_info == .bool) {
+        try w.writeAll(if (value) "true" else "false");
+    } else if (type_info == .null) {
+        try w.writeAll("null");
+    } else if (type_info == .int or type_info == .comptime_int) {
+        try writeDecimal(w, value);
     } else if (type_info == .@"union" and type_info.@"union".tag_type != null) {
-        try jw.write(@tagName(value));
+        try writeJsonEnum(w, @as(type_info.@"union".tag_type.?, value));
     } else if (type_info == .@"enum") {
-        var buffer: [64]u8 = undefined;
-        var w: Io.Writer = .fixed(&buffer);
-        try writeEnumTag(&w, value);
-        try writeJsonString(jw, w.buffered());
+        try writeJsonEnum(w, value);
+    } else if (type_info == .enum_literal) {
+        try w.writeAll(comptime jsonx.comptimeString(@tagName(value)));
+    } else if (type_info == .error_set) {
+        try jsonx.writeString(w, @errorName(value));
     } else if (type_info == .pointer and !comptime isStringLike(T)) {
-        try jw.print("\"0x{x}\"", .{@intFromPtr(value)});
+        try w.writeAll("\"0x");
+        try w.printInt(@intFromPtr(value), 16, .lower, .{});
+        try w.writeByte('"');
     } else if (type_info == .pointer and comptime isStringLike(T)) {
-        try writeJsonString(jw, value);
+        try jsonx.writeString(w, value);
+    } else if (type_info == .array and type_info.array.child == u8) {
+        try jsonx.writeString(w, &value);
     } else {
+        var jw: json.Stringify = .{ .writer = w, .options = .{} };
         try jw.write(value);
     }
 }
 
-/// Write `bytes` as one JSON string. Valid UTF-8 takes std's fast path;
-/// anything else is escaped with U+FFFD in place of each bad sequence,
-/// because `std.json` encodes an invalid byte slice as an integer array,
-/// and a log field must stay a string.
-fn writeJsonString(jw: *json.Stringify, bytes: []const u8) json.Stringify.Error!void {
-    if (unicode.utf8ValidateSlice(bytes)) return jw.write(bytes);
+/// Fast millisecond conversion: Unix timestamps within ±292 years of
+/// the epoch fit in `i64` nanoseconds, avoiding 96-bit division.
+inline fn timestampToMillis(ts: Io.Timestamp) i64 {
+    const ns = ts.nanoseconds;
+    if (ns >= math.minInt(i64) and ns <= math.maxInt(i64)) {
+        return @divTrunc(@as(i64, @intCast(ns)), time.ns_per_ms);
+    }
+    return ts.toMilliseconds();
+}
 
-    try jw.beginWriteRaw();
-    defer jw.endWriteRaw();
-    const w = jw.writer;
-    try w.writeByte('"');
-    var i: usize = 0;
-    while (i < bytes.len) {
-        const b = bytes[i];
-        const seq_len = unicode.utf8ByteSequenceLength(b) catch {
-            try w.writeAll("\\uFFFD");
-            i += 1;
-            continue;
-        };
-        if (i + seq_len > bytes.len or !unicode.utf8ValidateSlice(bytes[i .. i + seq_len])) {
-            try w.writeAll("\\uFFFD");
-            i += 1;
-            continue;
-        }
-        if (seq_len == 1) {
-            switch (b) {
-                '"' => try w.writeAll("\\\""),
-                '\\' => try w.writeAll("\\\\"),
-                '\n' => try w.writeAll("\\n"),
-                '\r' => try w.writeAll("\\r"),
-                '\t' => try w.writeAll("\\t"),
-                0x00...0x08, 0x0b, 0x0c, 0x0e...0x1f => try w.print("\\u{x:0>4}", .{b}),
-                else => try w.writeByte(b),
+fn writeJsonEnum(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
+    const T = @TypeOf(value);
+    const info = @typeInfo(T).@"enum";
+    if (comptime info.mode == .exhaustive) {
+        const tag = @tagName(value);
+        if (comptime enumTagsPlain(T)) {
+            if (w.buffer.len - w.end >= tag.len + 2) {
+                const dst = w.buffer[w.end..];
+                dst[0] = '"';
+                @memcpy(dst[1 .. 1 + tag.len], tag);
+                dst[1 + tag.len] = '"';
+                w.end += tag.len + 2;
+                return;
             }
+            try w.writeByte('"');
+            try w.writeAll(tag);
+            try w.writeByte('"');
         } else {
-            try w.writeAll(bytes[i .. i + seq_len]);
+            try jsonx.writeString(w, tag);
         }
-        i += seq_len;
+        return;
+    }
+    inline for (info.field_names, info.field_values) |name, val| {
+        if (val == @backingInt(value)) {
+            try w.writeAll(comptime jsonx.comptimeString(name));
+            return;
+        }
     }
     try w.writeByte('"');
+    try writeDecimal(w, @backingInt(value));
+    try w.writeByte('"');
+}
+
+fn writeDecimal(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
+    const T = @TypeOf(value);
+    if (T == comptime_int) {
+        try w.writeAll(comptime std.fmt.comptimePrint("{d}", .{value}));
+        return;
+    }
+    const info = @typeInfo(T).int;
+    const min_bits = comptime @max(info.bits, 8);
+    const U = @Int(.unsigned, min_bits);
+    var a: U = @abs(value);
+    // 40 bytes covers i128 (-170141183460469231731687303715884105728).
+    var buf: [if (min_bits <= 64) 21 else 40]u8 = undefined;
+    var index: usize = buf.len;
+    while (a >= 100) : (a = @divTrunc(a, 100)) {
+        index -= 2;
+        buf[index..][0..2].* = std.fmt.digits2(@intCast(a % 100));
+    }
+    if (a < 10) {
+        index -= 1;
+        buf[index] = '0' + @as(u8, @intCast(a));
+    } else {
+        index -= 2;
+        buf[index..][0..2].* = std.fmt.digits2(@intCast(a));
+    }
+    if (info.signedness == .signed and value < 0) {
+        index -= 1;
+        buf[index] = '-';
+    }
+    const slice = buf[index..];
+    if (w.buffer.len - w.end >= slice.len) {
+        @memcpy(w.buffer[w.end .. w.end + slice.len], slice);
+        w.end += slice.len;
+        return;
+    }
+    try w.writeAll(slice);
+}
+
+fn enumTagsPlain(comptime T: type) bool {
+    const names = @typeInfo(T).@"enum".field_names;
+    inline for (names) |name| {
+        if (!mem.eql(u8, comptime jsonx.comptimeString(name), "\"" ++ name ++ "\"")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn writeJsonFormatted(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
+    var buf: [64]u8 = undefined;
+    var escaper: jsonx.StringWriter = .init(w, &buf);
+    try value.format(&escaper.writer);
+    try escaper.finish();
 }
 
 /// Returns true when `T` declares its own `format`, the `{f}` dispatch.
@@ -806,9 +1030,9 @@ fn isStringLike(comptime T: type) bool {
 /// when the non-exhaustive enum does not name it. `@tagName` panics on
 /// those.
 fn writeEnumTag(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
-    comptime assert(@typeInfo(@TypeOf(value)) == .@"enum");
-    inline for (@typeInfo(@TypeOf(value)).@"enum".fields) |field| {
-        if (field.value == @backingInt(value)) return w.writeAll(field.name);
+    const info = @typeInfo(@TypeOf(value)).@"enum";
+    inline for (info.field_names, info.field_values) |name, val| {
+        if (val == @backingInt(value)) return w.writeAll(name);
     }
     try w.print("{d}", .{@backingInt(value)});
 }
@@ -892,7 +1116,9 @@ fn writeLogfmtValue(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
             }
         },
         .@"struct", .@"union" => {
-            if (@hasDecl(T, "format")) {
+            if (T == Limited) {
+                try jsonx.writeStringLimited(w, value.bytes, value.max_bytes);
+            } else if (@hasDecl(T, "format")) {
                 try value.format(w);
             } else if (@typeInfo(T) == .@"union" and @typeInfo(T).@"union".tag_type != null) {
                 try w.writeAll(@tagName(value));
@@ -900,24 +1126,16 @@ fn writeLogfmtValue(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
                 try w.print("{any}", .{value});
             }
         },
-        .pointer => |ptr| {
-            if (ptr.size == .slice and ptr.child == u8) {
-                try w.writeByte('"');
-                try w.writeAll(value);
-                try w.writeByte('"');
-            } else if (ptr.size == .one and @typeInfo(ptr.child) == .array) {
-                try w.writeByte('"');
-                try w.writeAll(value);
-                try w.writeByte('"');
+        .pointer => {
+            if (comptime isStringLike(T)) {
+                try jsonx.writeString(w, value);
             } else {
                 try w.print("0x{x}", .{@intFromPtr(value)});
             }
         },
         .array => |arr| {
             if (arr.child == u8) {
-                try w.writeByte('"');
-                try w.writeAll(&value);
-                try w.writeByte('"');
+                try jsonx.writeString(w, &value);
             } else {
                 try w.print("{any}", .{value});
             }
@@ -1118,17 +1336,15 @@ test "writeJsonValue emits format-method values as quoted strings" {
 
     var addr_buf: [128]u8 = undefined;
     var addr_w: Io.Writer = .fixed(&addr_buf);
-    var addr_jw: json.Stringify = .{ .writer = &addr_w, .options = .{} };
     const addr: Addr = .{ .port = 5432 };
-    try writeJsonValue(&addr_jw, addr);
+    try writeJsonValue(&addr_w, addr);
     try testing.expectEqualStrings("\"127.0.0.1:5432\"", addr_w.buffered());
 
     // Optional values serialize as their payload or null.
     var opt_buf: [16]u8 = undefined;
     var opt_w: Io.Writer = .fixed(&opt_buf);
-    var opt_jw: json.Stringify = .{ .writer = &opt_w, .options = .{} };
     const maybe: ?u8 = null;
-    try writeJsonValue(&opt_jw, maybe);
+    try writeJsonValue(&opt_w, maybe);
     try testing.expectEqualStrings("null", opt_w.buffered());
 }
 
@@ -1239,6 +1455,369 @@ test "the std.log hook truncates a long message and marks it" {
     try testing.expect(mem.find(u8, out, "\"message\":\"yyy") != null);
     try testing.expect(mem.endsWith(u8, out, "...\"}\n"));
     try testing.expect(out.len < 800);
+}
+
+test "disabled trace compiles out before inspecting arguments" {
+    var buf: [256]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    var logger = try testLogger(&w, .trace);
+    defer logger.deinit(testing.allocator);
+
+    // Non-struct args would fail field reflection if trace were active.
+    logger.trace(null, "skipped", 42);
+    logger.scoped(.wire).trace("skipped", "not a struct");
+    const singleton = Singleton(test_format);
+    singleton.trace("skipped", 42);
+    singleton.scoped(.wire).trace("skipped", 42);
+
+    logger.drain();
+    try testing.expectEqual(0, w.buffered().len);
+    try testing.expectEqual(0, logger.ring.head());
+
+    const TraceLog = Logger(.{
+        .format = .json,
+        .trace = true,
+        .ring = .{ .slot_size = 640, .wake = .none },
+    });
+    var trace_logger: TraceLog = undefined;
+    try trace_logger.init(testing.allocator, testing.io, 8, .{ .sink = &w, .level = .trace });
+    defer trace_logger.deinit(testing.allocator);
+
+    trace_logger.trace(.wire, "frame", .{ .len = 16 });
+    trace_logger.drain();
+    try testing.expect(mem.find(u8, w.buffered(), "\"level\":\"trace\"") != null);
+    try testing.expect(mem.find(u8, w.buffered(), "\"len\":16") != null);
+}
+
+test "limit caps serialized bytes on a UTF-8 codepoint boundary" {
+    // 3-byte euro sign after 2 ASCII bytes: 4-byte cap stops before it,
+    // 5-byte cap includes it.
+    var buf: [256]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try writeJsonValue(&w, limit("ab\xe2\x82\xacz", 4));
+    try testing.expectEqualStrings("\"ab\"", w.buffered());
+
+    w = .fixed(&buf);
+    try writeJsonValue(&w, limit("ab\xe2\x82\xacz", 5));
+    try testing.expectEqualStrings("\"ab\xe2\x82\xac\"", w.buffered());
+
+    // Multi-codepoint UTF-8 span: 2-byte é + 3-byte € after 2 ASCII
+    // bytes; a 5-byte cap keeps é (4 bytes) and stops before €.
+    w = .fixed(&buf);
+    try writeJsonValue(&w, limit("ab\xc3\xa9\xe2\x82\xac", 5));
+    try testing.expectEqualStrings("\"ab\xc3\xa9\"", w.buffered());
+
+    // Control characters expand to 6 bytes (\u0000): an 8-byte cap
+    // admits one and stops before the second.
+    w = .fixed(&buf);
+    try writeJsonValue(&w, limit("\x00\x00", 8));
+    try testing.expectEqualStrings("\"\\u0000\"", w.buffered());
+
+    // Invalid UTF-8 counts as 6 bytes (\uFFFD).
+    w = .fixed(&buf);
+    try writeJsonValue(&w, limit("\xff\xff", 7));
+    try testing.expectEqualStrings("\"\\uFFFD\"", w.buffered());
+
+    // logfmt stops on the same UTF-8 codepoint boundary.
+    w = .fixed(&buf);
+    try writeLogfmtValue(&w, limit("ab\xe2\x82\xacz", 4));
+    try testing.expectEqualStrings("\"ab\"", w.buffered());
+
+    w = .fixed(&buf);
+    try writeLogfmtValue(&w, limit("ab\xe2\x82\xacz", 5));
+    try testing.expectEqualStrings("\"ab\xe2\x82\xac\"", w.buffered());
+}
+
+test "format-method values escape hostile bytes and split UTF-8 in JSON" {
+    const Hostile = struct {
+        const Self = @This();
+
+        raw: []const u8,
+
+        pub fn format(self: Self, w: *Io.Writer) Io.Writer.Error!void {
+            // Write one byte at a time so multibyte UTF-8 straddles the
+            // internal 64-byte buffer boundary of JsonStringWriter.
+            for (self.raw) |b| try w.writeByte(b);
+        }
+    };
+
+    // Pad past 64 bytes so the multibyte and invalid sequences cross a
+    // drain boundary.
+    const prefix: [63]u8 = @splat('a');
+    const raw = prefix ++ "\xf0\x9f\xe2\x82\xac\"\\\n\x01\xe2A".*;
+
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try serializeJson(.http, .warn, "bad header", .zero, .{
+        .val = Hostile{ .raw = &raw },
+    }, &w);
+
+    const expected_val =
+        "\"val\":\"" ++ &prefix ++ "\\uFFFD\\uFFFD\xe2\x82\xac\\\"\\\\\\n\\u0001\\uFFFDA\"";
+    try testing.expect(mem.find(u8, w.buffered(), expected_val) != null);
+
+    // The full line must remain valid JSON.
+    const parsed = try json.parseFromSlice(json.Value, testing.allocator, w.buffered(), .{});
+    defer parsed.deinit();
+    try testing.expectEqualStrings("bad header", parsed.value.object.get("message").?.string);
+}
+
+test "uninitialized singleton in tests exercises serializers without leaking" {
+    const Counter = struct {
+        const Self = @This();
+
+        calls: *usize,
+
+        pub fn format(self: Self, w: *Io.Writer) Io.Writer.Error!void {
+            self.calls.* += 1;
+            try w.writeAll("ok");
+        }
+    };
+
+    // Distinct options so this singleton is never initialized by other tests.
+    const UninitLog = Singleton(.{
+        .format = .json,
+        .ring = .{ .slot_size = 512, .wake = .none },
+    });
+
+    var calls: usize = 0;
+    UninitLog.info("uninit direct", .{ .c = Counter{ .calls = &calls } });
+    UninitLog.scoped(.net).warn("uninit scoped", .{ .c = Counter{ .calls = &calls } });
+    UninitLog.stdLogFn(.info, .std_test, "uninit hook {f}", .{Counter{ .calls = &calls }});
+    try testing.expectEqual(3, calls);
+}
+
+test "exhaustive and non-exhaustive enums serialize by tag or backing int" {
+    const Mode = enum(u8) { direct = 1, pooled = 2, _ };
+    const known: Mode = .pooled;
+    const unknown: Mode = @fromBackingInt(99);
+
+    var buf: [256]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try serializeJson(null, .info, "route", .zero, .{ .a = known, .b = unknown }, &w);
+    try testing.expect(mem.find(u8, w.buffered(), "\"a\":\"pooled\",\"b\":\"99\"") != null);
+
+    w = .fixed(&buf);
+    try serializeLogfmt(.zero, null, .info, "route", .zero, .{ .a = known, .b = unknown }, &w);
+    try testing.expect(mem.find(u8, w.buffered(), "a=" ++ ansi.reset ++ "pooled") != null);
+    try testing.expect(mem.find(u8, w.buffered(), "b=" ++ ansi.reset ++ "99") != null);
+}
+
+test "direct JSON serializer handles primitives, errors, arrays, and escaped keys" {
+    const Tagged = union(enum) { hit: u32, miss: void };
+    const tagged: Tagged = .{ .hit = 7 };
+    const err_val: anyerror = error.ConnectionResetByPeer;
+    const raw_bytes: [4]u8 = .{ 'a', 'b', 0xff, 'c' };
+    var sentinel: u8 = 0;
+
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try serializeJson(.@"my\"scope", .info, "types", .fromNanoseconds(-1500 * time.ns_per_ms), .{
+        .flag = true,
+        .off = false,
+        .empty = null,
+        .neg = @as(i64, -9007199254740993),
+        .ct = 42,
+        .lit = .ready,
+        .err = err_val,
+        .tag = tagged,
+        .arr = raw_bytes,
+        .ptr = &sentinel,
+        .ratio = @as(f64, 1.5),
+        .@"k\"1" = "v",
+    }, &w);
+
+    const parsed = try json.parseFromSlice(json.Value, testing.allocator, w.buffered(), .{});
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    try testing.expectEqual(@as(i64, -1500), obj.get("time").?.integer);
+    try testing.expectEqualStrings("my\"scope", obj.get("scope").?.string);
+    try testing.expectEqual(true, obj.get("flag").?.bool);
+    try testing.expectEqual(false, obj.get("off").?.bool);
+    try testing.expect(obj.get("empty").? == .null);
+    try testing.expectEqual(@as(i64, -9007199254740993), obj.get("neg").?.integer);
+    try testing.expectEqual(@as(i64, 42), obj.get("ct").?.integer);
+    try testing.expectEqualStrings("ready", obj.get("lit").?.string);
+    try testing.expectEqualStrings("ConnectionResetByPeer", obj.get("err").?.string);
+    try testing.expectEqualStrings("hit", obj.get("tag").?.string);
+    try testing.expectEqualStrings("ab\u{FFFD}c", obj.get("arr").?.string);
+    try testing.expect(mem.startsWith(u8, obj.get("ptr").?.string, "0x"));
+    try testing.expectEqual(@as(f64, 1.5), obj.get("ratio").?.float);
+    try testing.expectEqualStrings("v", obj.get("k\"1").?.string);
+}
+
+test "logfmt escapes hostile strings and prints non-byte array pointers as addresses" {
+    const nums: [2]u32 = .{ 1, 2 };
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try serializeLogfmt(.zero, .dev, .warn, "escaped", .zero, .{
+        .raw = "a\"b\\c\n\x1b[31m\xff",
+        .capped = limit("a\"b\xe2\x82\xac", 5),
+        .ptr = &nums,
+    }, &w);
+
+    const line = w.buffered();
+    try testing.expect(mem.find(u8, line, "\"a\\\"b\\\\c\\n\\u001b[31m\\uFFFD\"") != null);
+    try testing.expect(mem.find(u8, line, "\"a\\\"b\"") != null);
+    try testing.expect(mem.find(u8, line, "ptr=" ++ ansi.reset ++ "0x") != null);
+}
+
+test "eventfd wake delivers lines across a poll loop" {
+    const EventLog = Logger(.{
+        .format = .json,
+        .ring = .{ .slot_size = 512, .wake = .eventfd },
+    });
+
+    var sink_buf: [4096]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    var logger: EventLog = undefined;
+    try logger.init(testing.allocator, testing.io, 16, .{ .sink = &sink, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    const count = 8;
+    const producer = try Thread.spawn(.{}, struct {
+        fn run(l: *EventLog) void {
+            for (0..count) |i| {
+                l.info(.worker, "tick", .{ .n = i });
+            }
+        }
+    }.run, .{&logger});
+
+    var drained: usize = 0;
+    while (drained < count) {
+        logger.armDoorbell();
+        if (!logger.hasUndrained()) {
+            var pfd = [_]linux.pollfd{.{
+                .fd = logger.pollFd(),
+                .events = linux.POLL.IN,
+                .revents = 0,
+            }};
+            _ = linux.poll(&pfd, pfd.len, 1000);
+        }
+        logger.disarmDoorbell();
+        logger.drain();
+        drained = mem.countScalar(u8, sink.buffered(), '\n');
+    }
+
+    producer.join();
+    logger.drain();
+    try testing.expectEqual(count, mem.countScalar(u8, sink.buffered(), '\n'));
+    try testing.expectEqual(0, logger.dropped());
+}
+
+test "futex wake parks a consumer thread until data or shutdown" {
+    const FutexLog = Logger(.{
+        .format = .json,
+        .ring = .{ .slot_size = 512, .wake = .futex },
+    });
+
+    var sink_buf: [4096]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    var logger: FutexLog = undefined;
+    try logger.init(testing.allocator, testing.io, 16, .{ .sink = &sink, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    const consumer = try Thread.spawn(.{}, struct {
+        fn run(l: *FutexLog) void {
+            while (l.waitForData()) {
+                l.drain();
+            }
+            l.drain();
+        }
+    }.run, .{&logger});
+
+    const count = 12;
+    for (0..count) |i| {
+        logger.info(.worker, "job", .{ .id = i });
+    }
+    try testing.expect(!logger.isShutdown());
+    logger.requestShutdown();
+    try testing.expect(logger.isShutdown());
+    consumer.join();
+
+    try testing.expectEqual(count, mem.countScalar(u8, sink.buffered(), '\n'));
+    try testing.expectEqual(0, logger.dropped());
+}
+
+test "multithreaded producers emit valid JSON lines and account every drop" {
+    const HammerLog = Logger(.{
+        .format = .json,
+        .ring = .{ .slot_size = 256, .wake = .futex },
+    });
+
+    const producers = 4;
+    const per_thread = 100;
+    const total = producers * per_thread;
+
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+
+    var logger: HammerLog = undefined;
+    try logger.init(testing.allocator, testing.io, 16, .{ .sink = &out.writer, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    const consumer = try Thread.spawn(.{}, struct {
+        fn run(l: *HammerLog) void {
+            while (l.waitForData()) {
+                l.drain();
+            }
+            l.drain();
+        }
+    }.run, .{&logger});
+
+    var threads: [producers]Thread = undefined;
+    for (&threads, 0..) |*t, id| {
+        t.* = try Thread.spawn(.{}, struct {
+            fn run(l: *HammerLog, tid: u16) void {
+                setThreadId(tid);
+                defer clearThreadId();
+                for (0..per_thread) |seq| {
+                    l.info(.hammer, "msg", .{ .seq = seq });
+                }
+            }
+        }.run, .{ &logger, @as(u16, @intCast(id)) });
+    }
+    for (&threads) |*t| t.join();
+    logger.requestShutdown();
+    consumer.join();
+
+    var lines: u64 = 0;
+    var iter = mem.splitScalar(u8, out.written(), '\n');
+    while (iter.next()) |line| {
+        if (line.len == 0) continue;
+        const parsed = try json.parseFromSlice(json.Value, testing.allocator, line, .{});
+        defer parsed.deinit();
+        try testing.expectEqualStrings("msg", parsed.value.object.get("message").?.string);
+        try testing.expect(parsed.value.object.get("tid") != null);
+        lines += 1;
+    }
+
+    try testing.expectEqual(logger.ring.head(), lines);
+    try testing.expectEqual(total, lines + logger.dropped());
+}
+
+test "singleton re-exports thread helpers and limit" {
+    const S = Singleton(.{
+        .format = .json,
+        .ring = .{ .slot_size = 512, .wake = .none },
+    });
+
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try S.init(testing.allocator, testing.io, 8, .{ .sink = &w, .level = .info });
+    defer S.deinit(testing.allocator);
+
+    S.setThreadId(7);
+    defer S.clearThreadId();
+    S.setTimestamp(.fromNanoseconds(2 * time.ns_per_s));
+    defer S.clearTimestamp();
+
+    S.info("hello", .{ .name = S.limit("abcdef", 3) });
+    S.drain();
+    try testing.expectEqualStrings(
+        "{\"time\":2000,\"level\":\"info\",\"tid\":7,\"message\":\"hello\",\"name\":\"abc\"}\n",
+        w.buffered(),
+    );
 }
 
 test {
