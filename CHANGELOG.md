@@ -5,6 +5,8 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
 ### Added
 
 - `json`: single-pass JSON string encoding (`writeString`, `writeStringLimited`, `writeEscaped`, `writeEscapedLimited`, `comptimeString`, and streaming `StringWriter`) with 16-byte SIMD ASCII scanning, bulk UTF-8 validation through `stdx.utf8`, `\uFFFD` replacement for ill-formed UTF-8, and output-byte caps on codepoint boundaries.
