@@ -22,8 +22,8 @@ const testing = std.testing;
 const builtin = @import("builtin");
 
 const runtime_safety = switch (builtin.mode) {
-    .Debug, .ReleaseSafe => true,
-    .ReleaseFast, .ReleaseSmall => false,
+    .debug, .safe => true,
+    .fast, .small => false,
 };
 
 // ast-grep-ignore: public-struct-field-default -- comptime config: call sites override one knob

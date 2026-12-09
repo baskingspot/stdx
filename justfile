@@ -26,25 +26,25 @@ api:
 doc-deploy: doc
     wrangler deploy
 
-[doc("Unit tests (Debug)")]
+[doc("Unit tests (debug)")]
 [group("test")]
 test:
     zig build test --summary all
 
-[doc("Unit tests (ReleaseSafe): the option matrix, because lazy analysis hides code that only instantiates in release modes")]
+[doc("Unit tests (safe): the option matrix, because lazy analysis hides code that only instantiates in optimized modes")]
 [group("test")]
-test-release-safe:
-    zig build test -Doptimize=ReleaseSafe --summary all
+test-safe:
+    zig build test -Doptimize=safe --summary all
 
-[doc("Unit tests (ReleaseFast)")]
+[doc("Unit tests (fast)")]
 [group("test")]
-test-release-fast:
-    zig build test -Doptimize=ReleaseFast --summary all
+test-fast:
+    zig build test -Doptimize=fast --summary all
 
-[doc("Run the fuzzer with an iteration budget, for example `just fuzz 50M`. Uses the built-in test runner, which testingx does not replace in fuzz mode. ReleaseSafe for the throughput: one run covers more inputs than a Debug build in the same wall time")]
+[doc("Run the fuzzer with an iteration budget, for example `just fuzz 50M`. Uses the built-in test runner, which testingx does not replace in fuzz mode. Safe mode for the throughput: one run covers more inputs than a debug build in the same wall time")]
 [group("test")]
 fuzz LIMIT="10M":
-    zig build fuzz -Doptimize=ReleaseSafe --fuzz={{ LIMIT }}
+    zig build fuzz -Doptimize=safe --fuzz={{ LIMIT }}
 
 [doc("Lint: ziglint, the ast-grep rules, Zig, Nix, Markdown and CSS, the workflows, and justfile formatting")]
 [group("lint")]
@@ -66,15 +66,15 @@ fmt:
     oxfmt README.md AGENTS.md IDEAS.md THIRD_PARTY.md .pi/agents docs/VOICE.md docs/content docs/static .github wrangler.jsonc .oxfmtrc.jsonc docs/config.toml
     just --fmt
 
-[doc("The per-version gate: the Debug and release-mode test suites")]
+[doc("The per-version gate: the debug, safe, and fast test suites")]
 [group("ci")]
-check: test test-release-safe test-release-fast
+check: test test-safe test-fast
 
 [doc("Everything CI runs: the gate, lint, and the docs build")]
 [group("ci")]
 ci: check lint doc
 
-[doc("Run benchmarks (ReleaseFast by default); args pass to the binary: just bench --benchtime=250ms --filter=Swiss")]
+[doc("Run benchmarks (fast by default); args pass to the binary: just bench --benchtime=250ms --filter=Swiss")]
 [group("bench")]
 bench *ARGS:
     zig build bench -- {{ ARGS }}

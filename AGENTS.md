@@ -23,12 +23,12 @@ just lint test
 ```
 
 Takes multiple targets — `just lint test` does both. `just check` is
-the gate (Debug, ReleaseSafe, and ReleaseFast); `just ci` adds lint and the
+the gate (debug, safe, and fast); `just ci` adds lint and the
 docs build. CI runs `just ci` on the default shell. The site build runs in the
 deploy job on main (`just doc-deploy`, which runs `just doc` first); CI runs
 Linux only, so the darwin arms of `time`, `random`, and `swiss` are not
 executed in CI. When the change touches generic code, run the option
-matrix too: `just test-release-safe test-release-fast`. Lazy analysis
+matrix too: `just test-safe test-fast`. Lazy analysis
 hides code that only instantiates under a different element type or
 build mode; u8-only tests never analyze the struct/slice element
 paths.
@@ -109,13 +109,13 @@ it.
 - Every operation that fails a bound in every build mode has an
   unchecked form. The checked form returns `error.NoSpaceLeft` or
   panics. The unchecked form asserts the same bound: it panics in
-  Debug and ReleaseSafe and compiles out in ReleaseFast, where an
+  debug and safe builds and compiles out in fast mode, where an
   overstep is undefined behavior. Name the capacity case `Assume*`
   (`appendAssumeCapacity`, `pushSliceAssumeCapacity`) and the other
   cases `*Unchecked` (`peekUnchecked`, `resizeUnchecked`). A method
   whose only check is an `assert` or a slice index is already the
   unchecked form. Checked is the default; the unchecked form takes
-  the caller's proof and skips the branch in ReleaseFast.
+  the caller's proof and skips the branch in fast mode.
 - Comptime options over runtime flags when they change code shape
   (`fmt.AtoiOptions`); each configuration compiles to its own loop.
 

@@ -435,8 +435,8 @@ test "a ticker callback decides its re-arm" {
 
 test "a period callback that re-arms its own timer wins over the returned .rearm" {
     // Regression shape: a callback that re-arms its own period timer
-    // AND returns .rearm once double-inserted the node — Debug
-    // asserted, ReleaseFast cycled the treap and hung the loop
+    // AND returns .rearm once double-inserted the node — debug
+    // asserted, fast mode cycled the treap and hung the loop
     // forever. The re-arm is now conditional: the callback's own arm
     // wins, and the pending .rearm is moot. The anchor is the fired
     // deadline even when the callback overwrote the key.

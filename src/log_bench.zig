@@ -40,7 +40,7 @@ pub fn benchmarkLogFiltered(b: *testingx.B) !void {
     b.keepAlive(sink.fullCount());
 }
 
-/// Filtered-out call on a `Singleton`: in ReleaseFast the init check
+/// Filtered-out call on a `Singleton`: in fast mode the init check
 /// compiles out completely, so this should match `benchmarkLogFiltered`.
 pub fn benchmarkLogSingletonFiltered(b: *testingx.B) !void {
     var scratch: [256]u8 = undefined;

@@ -103,7 +103,7 @@ pub fn ArrayAligned(
         ///
         /// Takes `usize` so callers never narrow before the check: the
         /// `Index` parameter let `resize(@intCast(n))` trap only where
-        /// `@intCast` traps — and in ReleaseFast not even there — and
+        /// `@intCast` traps — and in fast mode not even there — and
         /// it caught only values above `Index`'s max, not above
         /// capacity. The panic is the contract: it traps in every
         /// mode. Use `resizeUnchecked` when the caller has proved the
@@ -115,7 +115,7 @@ pub fn ArrayAligned(
 
         /// `resize` without the panic check. Asserts
         /// `new_len <= capacity`, so an overstep is undefined behavior in
-        /// ReleaseFast.
+        /// fast mode.
         pub fn resizeUnchecked(self: *Self, new_len: usize) void {
             assert(new_len <= self.buffer.len);
             self.len = @intCast(new_len);
@@ -301,7 +301,7 @@ pub fn Slice(comptime T: type) type {
 
         /// `resize` without the panic check. Asserts
         /// `new_len <= capacity`, so an overstep is undefined behavior in
-        /// ReleaseFast.
+        /// fast mode.
         pub fn resizeUnchecked(self: *Self, new_len: usize) void {
             assert(new_len <= self.buffer.len);
             self.len = @intCast(new_len);
@@ -386,8 +386,8 @@ test Slice {
 /// and `rebase` takes no capacity hint: the whole backing is the target.
 ///
 /// Every bounds-checked cursor operation has an `Unchecked` form. It asserts
-/// the same bound instead of panicking, so the check remains in Debug and
-/// ReleaseSafe and compiles out in ReleaseFast, where an overstep is
+/// the same bound instead of panicking, so the check remains in debug
+/// and safe builds and compiles out in fast mode, where an overstep is
 /// undefined behavior.
 pub fn Queue(comptime T: type) type {
     return struct {
@@ -443,7 +443,7 @@ pub fn Queue(comptime T: type) type {
         ///
         /// Panics when `n` exceeds the free tail. The check panics in every
         /// build mode: a cursor past the storage is a slice panic later, or
-        /// an out-of-bounds write in ReleaseFast. Use `advanceUnchecked`
+        /// an out-of-bounds write in fast mode. Use `advanceUnchecked`
         /// when the caller has already proved the bound.
         pub fn advance(self: *Self, n: usize) void {
             if (n > self.buffer.len - self.end) {

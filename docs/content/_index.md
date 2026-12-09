@@ -208,7 +208,7 @@ Two rules hold for every type on this page except `swiss` and `set.Growing`, whi
 {{ load_data(path="examples/containers_buffer_array.zig", format="plain") | trim_end }}
 ```
 
-Each fallible method has an `AssumeCapacity` form. Use it only after the code has checked the size. In Debug and ReleaseSafe builds, a wrong assumption is a safety-checked panic.
+Each fallible method has an `AssumeCapacity` form. Use it only after the code has checked the size. In debug and safe builds, a wrong assumption is a safety-checked panic.
 
 ## Keep it in a struct
 
@@ -425,8 +425,8 @@ The map grows and owns its entries, so a value pointer or an iterator does
 not survive every call: an insertion or removal in the same leaf shifts
 entries, and a split or a merge frees the node. `lockPointers` brackets the
 use of such a pointer. While a borrow is outstanding, every call that could
-move or free an entry fails an assertion in Debug and ReleaseSafe, and does
-nothing in ReleaseFast.
+move or free an entry fails an assertion in debug and safe builds, and does
+nothing in fast mode.
 
 ```zig
 map.lockPointers();
@@ -488,7 +488,7 @@ An empty or malformed string returns `error.InvalidCharacter`. A number too larg
 {{ load_data(path="examples/parsing_leading_zeros.zig", format="plain") | trim_end }}
 ```
 
-`.overflow = .unchecked` skips the overflow check. The caller promises that the value fits. A value that does not fit is a safety-checked panic in Debug and ReleaseSafe, and undefined behavior in ReleaseFast. `fmt.atoiUnchecked` is the shorthand.
+`.overflow = .unchecked` skips the overflow check. The caller promises that the value fits. A value that does not fit is a safety-checked panic in debug and safe builds, and undefined behavior in fast mode. `fmt.atoiUnchecked` is the shorthand.
 
 Three more knobs pick the sign and zero grammar. `.leading_zeros = .reject` refuses a `0` with digits after it. `.plus_sign = .reject` refuses a leading `+`, which only a signed type would otherwise accept. `.negative_zero = .reject` refuses `-0`, and any longer run of zeros behind a minus sign. The defaults allow all three, matching `std.fmt.parseInt`.
 
@@ -654,7 +654,7 @@ Byte slices and reserved slots are order-agnostic. A protocol with a mixed byte 
 
 ## Handle a full buffer
 
-Every fallible method has two forms. The checked form returns `error.NoSpaceLeft`. The `AssumeCapacity` form asserts the bound: it panics in Debug and ReleaseSafe, and ReleaseFast removes the check. Use the checked form when the size depends on input. Use the unchecked form when a prior check or a fixed maximum proves the fit.
+Every fallible method has two forms. The checked form returns `error.NoSpaceLeft`. The `AssumeCapacity` form asserts the bound: it panics in debug and safe builds, and fast mode removes the check. Use the checked form when the size depends on input. Use the unchecked form when a prior check or a fixed maximum proves the fit.
 
 A field the caller decides against comes back off the output with `undo`. The bytes stay in the backing, so the next write overwrites them.
 
@@ -1021,7 +1021,7 @@ Compute one `time.WallFromAwake` offset at process startup before thread creatio
 
 `log.Singleton(options)` puts one `Logger(options)` behind free functions and `stdLogFn`. Zig instantiates one namespace per distinct `options` value, so two imports with identical options share one instance with no type erasure. Install `pub const std_options: std.Options = .{ .logFn = app_log.stdLogFn };` in your root file to route `std.log` through the same ring and sink.
 
-Call `init` before you log or start threads, and call `deinit` only after every producer joins. In Debug and ReleaseSafe builds, calls before `init` panic with the method name. In ReleaseFast builds, the init check compiles out completely. Under `zig build test`, uninitialized producer calls serialize into a stack buffer and discard, so unit tests run field formatters with no memory or descriptor leaks.
+Call `init` before you log or start threads, and call `deinit` only after every producer joins. In debug and safe builds, calls before `init` panic with the method name. In fast builds, the init check compiles out completely. Under `zig build test`, uninitialized producer calls serialize into a stack buffer and discard, so unit tests run field formatters with no memory or descriptor leaks.
 
 ```zig
 {{ load_data(path="examples/log_singleton.zig", format="plain") | trim_end }}
@@ -1095,7 +1095,7 @@ The kernel comes from the build target. x86-64 with SSE4.2 and aarch64 with the 
 
 `heap` has two pools for records that come in known sizes.
 
-`SlabAllocator(.{ .size_classes = ... })` has the allocator shape. `alloc` takes the gpa and a size, rounds the size up to the first class that fits, and returns a pointer. `free` takes the same size back. A size above every class is a normal allocation from the same gpa, and `free` returns it the same way. `deinit` takes the gpa, and in Debug and ReleaseSafe it asserts that every allocation was freed first. `queryCapacity` reports the pooled capacity.
+`SlabAllocator(.{ .size_classes = ... })` has the allocator shape. `alloc` takes the gpa and a size, rounds the size up to the first class that fits, and returns a pointer. `free` takes the same size back. A size above every class is a normal allocation from the same gpa, and `free` returns it the same way. `deinit` takes the gpa, and in debug and safe builds it asserts that every allocation was freed first. `queryCapacity` reports the pooled capacity.
 
 `alloc` panics when the gpa cannot serve it. It has no error return, so a caller that must handle allocation failure uses `SizeClassPool` or a plain allocator.
 

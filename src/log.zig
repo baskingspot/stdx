@@ -487,8 +487,8 @@ pub fn Logger(comptime options: Options) type {
 ///
 /// Call `init` before logging or spawning threads, and `deinit` only
 /// after every producer thread has joined. In safety-checked builds
-/// (Debug and ReleaseSafe), logging before `init` panics with an
-/// explicit message; in ReleaseFast, the check compiles out completely.
+/// (debug and safe builds), logging before `init` panics with an
+/// explicit message; in fast mode, the check compiles out completely.
 /// Under `zig build test`, uninitialized producer calls serialize into
 /// a stack buffer and discard so unit tests exercise field formatters
 /// without leaking memory or file descriptors; tests that assert on

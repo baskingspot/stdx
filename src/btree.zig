@@ -43,7 +43,7 @@
 //!
 //! The map is not thread safe. Use it from one thread at a time. Two
 //! concurrent readers are not supported either, because the pointer guard is a
-//! plain counter in Debug and ReleaseSafe, and an insertion or removal moves
+//! plain counter in debug and safe builds, and an insertion or removal moves
 //! or frees nodes.
 //!
 //! Upstream also ships a concurrent map. It puts a version lock on every
@@ -59,7 +59,7 @@
 //! survive every call. `getPtr`, `getOrPut`, and an iterator address a leaf;
 //! an insertion or removal in that leaf shifts entries, and a split or merge
 //! frees the node. `lockPointers` makes that a bug report instead of a silent
-//! one, in Debug and ReleaseSafe:
+//! one, in debug and safe builds:
 //!
 //! ```zig
 //! map.lockPointers();

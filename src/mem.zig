@@ -65,7 +65,7 @@ pub fn lastIndexOfNonZero(buf: []const u8) ?usize {
             // the hit path is four instructions here, while lastTrue's
             // select/iota/reduce-max lowering scalarizes through ~32 `umov`
             // lane round-trips plus stack (verified by disassembly,
-            // ReleaseFast, 2026-10). Re-check if std's lowering improves.
+            // in fast mode, 2026-10). Re-check if std's lowering improves.
             const mask: Mask = @bitCast(non_zero);
             if (mask != 0) return i + block_len - 1 - @clz(mask);
         }

@@ -45,8 +45,8 @@ pub const Overflow = enum {
     checked,
     /// The caller guarantees that the value fits `T`. Overflow is not
     /// detected: the accumulation wraps (defined), and the final cast
-    /// panics in Debug and ReleaseSafe, or is undefined behavior in
-    /// ReleaseFast. The contract matches `@intCast`.
+    /// panics in debug and safe builds, or is undefined behavior in
+    /// fast mode. The contract matches `@intCast`.
     unchecked,
 };
 

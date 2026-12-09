@@ -22,8 +22,8 @@
 //! of copying bytes.
 //!
 //! Every fallible method has an unchecked form. The checked form returns an
-//! error; the unchecked form asserts the same bound, so it panics in Debug and
-//! ReleaseSafe and compiles out in ReleaseFast, where an overstep writes or
+//! error; the unchecked form asserts the same bound, so it panics in debug
+//! and safe builds and compiles out in fast mode, where an overstep writes or
 //! reads out of bounds. A parser that has checked the total length once uses
 //! the unchecked forms so it does not branch on every field.
 //!
@@ -339,7 +339,7 @@ pub fn Writer(comptime endian: std.builtin.Endian) type {
 /// `error.UnexpectedEof` when the request exceeds the unread bytes. The
 /// `peek` forms return the same values and leave the cursor alone. The
 /// `assume` forms assert the same bound instead. Bounds are checked as
-/// `n > remaining().len`, never `end + n`, which would wrap in ReleaseFast.
+/// `n > remaining().len`, never `end + n`, which would wrap in fast mode.
 ///
 /// A failed read never moves the cursor, so a framer can restore its start and
 /// retry once more bytes arrive.

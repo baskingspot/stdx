@@ -183,7 +183,7 @@ pub fn Custom(
 
         /// Whether bit `index` is set. `bit_set.Array.isSet` takes the set by
         /// value, and the compiler materializes that copy even in
-        /// ReleaseFast: a 2 MiB filter then copies 2 MiB per probe (290us
+        /// fast mode: a 2 MiB filter then copies 2 MiB per probe (290us
         /// per `contains`, measured). Read the word the same way
         /// `bit_set.Array.isSet` reads it. A `bit_set.Integer` fits in a
         /// register, so the std call stays for that arm.

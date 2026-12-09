@@ -235,7 +235,7 @@ pub fn Custom(
         used: usize,
         /// Root node, or null when the map is empty.
         root: ?Node,
-        /// Debug and ReleaseSafe only: while a borrow is outstanding, every
+        /// Only in debug and safe builds: while a borrow is outstanding, every
         /// call that can move or free an entry asserts instead.
         pointer_stability: stability.SafetyLock,
         /// Length of the prefix every key in the map shares, kept in step
@@ -299,8 +299,8 @@ pub fn Custom(
 
         /// Forbid entry invalidation until `unlockPointers`. While locked,
         /// any call that can move or free a stored entry (every insertion,
-        /// removal, and `clearAndFree`) fails an assertion in Debug and
-        /// ReleaseSafe, and does nothing in ReleaseFast.
+        /// removal, and `clearAndFree`) fails an assertion in debug
+        /// and safe builds, and does nothing in fast mode.
         ///
         /// Bracket the lifetime of pointers from `getPtr` and `getOrPut`,
         /// and of an iterator over node memory, with this call. The counter
@@ -328,7 +328,7 @@ pub fn Custom(
 
         /// Pointer to the value stored for `key`, or null. Any insertion,
         /// removal, or `clearAndFree` invalidates it; `lockPointers` turns
-        /// that into an assertion in Debug and ReleaseSafe instead.
+        /// that into an assertion in debug and safe builds instead.
         pub fn getPtr(self: *const Self, key: K) ?*V {
             var node = self.root orelse return null;
             while (node.kind == .internal) {

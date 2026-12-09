@@ -77,8 +77,8 @@ pub fn SizeClassPool(comptime classes: []const comptime_int) type {
         /// Assert that every block was destroyed, then reset the pool. The
         /// backing stays with the caller and can be reused.
         ///
-        /// The check is a `std.debug.assert`: it runs in Debug and ReleaseSafe
-        /// and compiles out in ReleaseFast.
+        /// The check is a `std.debug.assert`: it runs in debug and safe
+        /// builds and compiles out in fast mode.
         pub fn deinit(self: *Self) void {
             assert(self.live_bytes == 0);
             inline for (&self.pools) |*pool| {
