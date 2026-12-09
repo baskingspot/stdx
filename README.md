@@ -12,7 +12,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 ## What is in it
 
 - [Modules](https://baskingspot.dev/stdx/#modules): every export of `src/root.zig`, one row each, with the reason to reach for it.
-- [Choosing a container](https://baskingspot.dev/stdx/#choosing-a-container): which fixed-capacity type fits a need, and when to use std or `swiss` instead.
+- [Choosing a container](https://baskingspot.dev/stdx/#choosing-a-container): which fixed-capacity type fits a need, and when to use std, `swiss`, or `set.Growing` instead.
 - [Fixed-capacity containers](https://baskingspot.dev/stdx/#fixed-capacity-containers): lists, queues, bitsets, maps, sets, and comptime lookup tables. No allocator and no `deinit`; `Array` owns its storage, and `Slice` and `Queue` borrow it.
 - [Probabilistic data structures](https://baskingspot.dev/stdx/#probabilistic-data-structures): `bloom`, `cuckoo`, `count_min`, and `ultraloglog` answer membership, frequency, and distinct-count questions in fixed memory with bounded error.
 - [Ordered maps](https://baskingspot.dev/stdx/#ordered-maps): `btree.Auto` and `btree.String` keep the keys sorted for iteration and lookups by key.

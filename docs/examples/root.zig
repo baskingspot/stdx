@@ -21,6 +21,7 @@ pub const containers_cuckoo = @import("containers_cuckoo.zig");
 pub const containers_multi_array = @import("containers_multi_array.zig");
 pub const containers_priority_queue = @import("containers_priority_queue.zig");
 pub const containers_set = @import("containers_set.zig");
+pub const containers_set_growing = @import("containers_set_growing.zig");
 pub const containers_static_map = @import("containers_static_map.zig");
 pub const containers_swiss_map = @import("containers_swiss_map.zig");
 pub const containers_ultraloglog = @import("containers_ultraloglog.zig");
