@@ -13,6 +13,7 @@
 //! value are called out on `parse`.
 
 const std = @import("std");
+const ascii = std.ascii;
 const Io = std.Io;
 const math = std.math;
 const time = std.time;
@@ -159,7 +160,7 @@ pub fn parse(text: []const u8) ParseError!Duration {
     // A single digit and a one-byte unit is the shortest duration text and the
     // shape a config file usually holds (`5s`, `1m`, `2h`). The general loop
     // would reach the same value through a table lookup; this skips it.
-    if (s.len == 2 and isDigit(s[0])) {
+    if (s.len == 2 and ascii.isDigit(s[0])) {
         const factor: ?u64 = switch (s[1]) {
             's' => time.ns_per_s,
             'm' => time.ns_per_min,
@@ -182,16 +183,13 @@ pub fn parse(text: []const u8) ParseError!Duration {
         // maxInt(u64). Wrapping here cannot wrap, and it keeps the overflow
         // check out of the common path. Digit twenty and later take the slow
         // loop below.
-        while (integer_digits < 19 and i < s.len and isDigit(s[i])) : (i += 1) {
+        while (integer_digits < 19 and i < s.len and ascii.isDigit(s[i])) : (i += 1) {
             integer = integer *% 10 +% @as(u64, s[i] - '0');
             integer_digits += 1;
         }
-        while (i < s.len and isDigit(s[i])) : (i += 1) {
-            const digit = @as(u64, s[i] - '0');
-            if (integer > math.maxInt(u64) / 10) return error.Overflow;
-            const next = integer * 10;
-            if (next > math.maxInt(u64) - digit) return error.Overflow;
-            integer = next + digit;
+        while (i < s.len and ascii.isDigit(s[i])) : (i += 1) {
+            integer = math.mul(u64, integer, 10) catch return error.Overflow;
+            integer = math.add(u64, integer, s[i] - '0') catch return error.Overflow;
         }
 
         var fraction: Fraction = .{ .value = 0, .digits = 0, .tail = "" };
@@ -205,7 +203,7 @@ pub fn parse(text: []const u8) ParseError!Duration {
         // `.s` has neither.
         if (integer_digits == 0 and fraction.digits == 0) return error.InvalidSyntax;
 
-        if (i == s.len or isDigit(s[i]) or s[i] == '.')
+        if (i == s.len or ascii.isDigit(s[i]) or s[i] == '.')
             return error.MissingUnit;
         const matched = try matchUnit(s[i..]);
         i += matched.len;
@@ -226,10 +224,6 @@ pub fn parseComptime(comptime text: []const u8) Duration {
         @compileError(@errorName(err) ++ " in: " ++ text);
 }
 
-fn isDigit(c: u8) bool {
-    return c -% '0' < 10;
-}
-
 const Fraction = struct {
     /// The first nineteen digits after the dot, as an integer.
     value: u64,
@@ -246,14 +240,14 @@ fn parseFraction(s: []const u8, start: usize) struct { fraction: Fraction, next:
     var value: u64 = 0;
     var digits: u8 = 0;
     // The same nineteen-digit bound as the integer part.
-    while (digits < 19 and i < s.len and isDigit(s[i])) : (i += 1) {
+    while (digits < 19 and i < s.len and ascii.isDigit(s[i])) : (i += 1) {
         value = value *% 10 +% @as(u64, s[i] - '0');
         digits += 1;
     }
     var tail: []const u8 = "";
-    if (i < s.len and isDigit(s[i])) {
+    if (i < s.len and ascii.isDigit(s[i])) {
         const tail_start = i;
-        while (i < s.len and isDigit(s[i])) i += 1;
+        while (i < s.len and ascii.isDigit(s[i])) i += 1;
         tail = s[tail_start..i];
     }
     return .{ .fraction = .{ .value = value, .digits = digits, .tail = tail }, .next = i };
@@ -312,27 +306,12 @@ const unit_infos = [6]UnitInfo{
     },
 };
 
-const powers_of_ten = [20]u64{
-    1,
-    10,
-    100,
-    1_000,
-    10_000,
-    100_000,
-    1_000_000,
-    10_000_000,
-    100_000_000,
-    1_000_000_000,
-    10_000_000_000,
-    100_000_000_000,
-    1_000_000_000_000,
-    10_000_000_000_000,
-    100_000_000_000_000,
-    1_000_000_000_000_000,
-    10_000_000_000_000_000,
-    100_000_000_000_000_000,
-    1_000_000_000_000_000_000,
-    10_000_000_000_000_000_000,
+/// `10^exponent`, exact through 10^19. `math.pow` on integers is exact or a
+/// compile error, so the table cannot be wrong.
+const powers_of_ten = blk: {
+    var table: [20]u64 = undefined;
+    for (&table, 0..) |*slot, exponent| slot.* = math.pow(u64, 10, exponent);
+    break :blk table;
 };
 
 /// `fraction_scales[unit][digits]` is `nanos / 10^digits` when that is exact,
@@ -383,7 +362,7 @@ fn matchUnit(s: []const u8) ParseError!UnitMatch {
 /// A unit ends at the next digit or dot. Any other byte means the unit runs
 /// further, so the candidate above is only a prefix of an unknown unit.
 fn unitBoundary(s: []const u8, index: usize) bool {
-    return index == s.len or isDigit(s[index]) or s[index] == '.';
+    return index == s.len or ascii.isDigit(s[index]) or s[index] == '.';
 }
 
 fn componentNanos(unit: Unit, integer: u64, fraction: Fraction) ParseError!u64 {
