@@ -5,6 +5,10 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `time.Duration.parse` and `parseComptime`: Go's `time.ParseDuration` text (`300ms`, `1.5h`, `2h45m`), integer-only and exact, with `ParseError` naming `InvalidSyntax`, `MissingUnit`, `InvalidUnit`, `Negative`, and `Overflow`. It accepts the full `u64` range and rejects a negative value the type cannot hold.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added

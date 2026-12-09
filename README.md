@@ -30,7 +30,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [UTF-8](https://baskingspot.dev/stdx/#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](https://baskingspot.dev/stdx/#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks. `HostPort` splits `host:port` config text.
 - [UUIDs](https://baskingspot.dev/stdx/#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
-- [Timekeeping](https://baskingspot.dev/stdx/#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, RFC 3339 formatting, and a log rate limiter.
+- [Timekeeping](https://baskingspot.dev/stdx/#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, RFC 3339 formatting, Go-style duration text, and a log rate limiter.
 - [Timers](https://baskingspot.dev/stdx/#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](https://baskingspot.dev/stdx/#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
 - [Small modules](https://baskingspot.dev/stdx/#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools and bump arena, fixed-size byte values, secure random, and buffered stdio.

@@ -66,10 +66,20 @@ pub fn build(b: *std.Build) void {
 
     if (b.lazyImport(@This(), "testingx")) |testingx| {
         const testingx_dependency = testingx_dep orelse unreachable;
+        // testingx builds the suite in ReleaseFast and keeps each imported
+        // module's own optimize mode. The exported `mod` follows `-Doptimize`
+        // (Debug by default), so bench gets its own ReleaseFast build; sharing
+        // `mod` would measure safety-checked code against the suite's
+        // ReleaseFast baselines.
+        const bench_mod = b.createModule(.{
+            .root_source_file = b.path("src/root.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+        });
         const run_bench = testingx.addBench(b, .{
             .module = testingx_dependency.module("testingx"),
             .root_source_file = b.path("src/bench.zig"),
-            .imports = &.{.{ .name = "stdx", .module = mod }},
+            .imports = &.{.{ .name = "stdx", .module = bench_mod }},
             .target = target,
         });
         run_bench.addPassthruArgs();
