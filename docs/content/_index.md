@@ -1011,7 +1011,7 @@ Use `log.limit(bytes, max_bytes)` for untrusted or unbounded string fields. JSON
 
 By default, a thread reads `.real` on every log call. An event loop that reads `CLOCK_MONOTONIC` once per tick can reuse that sample for every entry in the tick.
 
-Compute one `time.WallFromAwake` offset at process startup before thread creation. At each tick boundary, convert the loop's monotonic sample with `wall.toWall(...)` and pass it to `log.setTimestamp`. The conversion composes with `time.CachedClock(.awake)` and with `baskingspot/uring`, whose `loop.now()` returns `CLOCK_MONOTONIC` nanoseconds (`wall.toWall(.fromNanoseconds(loop.now()))`). Call `log.clearTimestamp` when a thread leaves the loop and returns to direct `.real` reads.
+Compute one `time.WallFromAwake` offset at process startup before thread creation. At each tick boundary, convert the loop's monotonic sample with `wall.toWall(...)` and pass it to `log.setTimestamp`. The conversion composes with `time.CachedClock(.awake)` and with `baskingspot/uring`, whose `loop.now()` returns `CLOCK_MONOTONIC` nanoseconds (`wall.toWall(.fromNanoseconds(loop.now()))`). Set `Options.timestamp` to a function that returns derived wall time so cold threads and `init`'s logfmt start time stay on the same clock base. Call `log.clearTimestamp` when a thread leaves the loop and returns to the fallback.
 
 ```zig
 {{ load_data(path="examples/log_structured.zig", format="plain") | trim_end }}

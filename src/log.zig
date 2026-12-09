@@ -86,6 +86,10 @@ pub const Options = struct {
     /// out before evaluating field formatting or touching the ring.
     trace: bool = false,
     ring: slot_ring.Options = .{ .wake = .eventfd },
+    /// Cold-thread timestamp source and `init` start time. Used when a
+    /// thread has not called `setTimestamp`, and once in `init` to
+    /// anchor logfmt relative timestamps. Null reads `time.now(.real)`.
+    timestamp: ?*const fn () Io.Timestamp = null,
 };
 
 /// A byte slice whose serialized output is capped at `max_bytes` bytes
@@ -148,9 +152,14 @@ pub fn clearTimestamp() void {
     thread_timestamp = .zero;
 }
 
-inline fn timestamp() Io.Timestamp {
-    if (thread_timestamp.nanoseconds != 0) return thread_timestamp;
+inline fn coldTimestamp(comptime options: Options) Io.Timestamp {
+    if (options.timestamp) |f| return f();
     return timex.now(.real);
+}
+
+inline fn readTimestamp(comptime options: Options) Io.Timestamp {
+    if (thread_timestamp.nanoseconds != 0) return thread_timestamp;
+    return coldTimestamp(options);
 }
 
 /// A logging instance: one MPSC ring, a runtime level, and a sink.
@@ -202,10 +211,9 @@ pub fn Logger(comptime options: Options) type {
             try self.ring.init(gpa, io, num_slots);
             self.level = .init(config.level);
             self.sink = config.sink;
-            // A real read, once: json wants wall time, and logfmt wants
-            // a start to subtract from, so both need the true clock here
-            // whatever the thread sample says.
-            self.start = timex.now(.real);
+            // Anchor logfmt relative timestamps on the same time base
+            // cold threads read from.
+            self.start = coldTimestamp(options);
             self.read_head = 0;
             self.dropped_count = .init(0);
         }
@@ -317,7 +325,7 @@ pub fn Logger(comptime options: Options) type {
             if (comptime level == .trace and !options.trace) return;
             if (@backingInt(level) > @backingInt(self.level.load(.monotonic))) return;
 
-            const ts = timestamp();
+            const ts = readTimestamp(options);
 
             var lease = self.ring.acquire() orelse {
                 // A full ring of undrained entries: this one drops, and
@@ -370,7 +378,7 @@ pub fn Logger(comptime options: Options) type {
                 null,
                 level,
                 msg,
-                timestamp(),
+                readTimestamp(options),
                 args,
                 &w,
             ) catch {}; // ziglint-ignore: Z026
@@ -494,6 +502,8 @@ pub fn Singleton(comptime options: Options) type {
 
         var instance: Log = undefined;
         var initialized: if (tracks_init) bool else void = if (tracks_init) false else {};
+        var test_level: if (builtin.is_test) atomic.Value(Level) else void =
+            if (builtin.is_test) .init(.info) else {};
 
         /// Initialize the global instance. Call once before logging or
         /// spawning threads.
@@ -595,6 +605,7 @@ pub fn Singleton(comptime options: Options) type {
             if (comptime level == .trace and !options.trace) return;
             if (comptime builtin.is_test) {
                 if (!initialized) {
+                    if (@backingInt(level) > @backingInt(test_level.load(.monotonic))) return;
                     var scratch: [Log.payload_size]u8 = undefined;
                     var w: Io.Writer = .fixed(&scratch);
                     serializeEntry(
@@ -603,7 +614,7 @@ pub fn Singleton(comptime options: Options) type {
                         scope,
                         level,
                         msg,
-                        timestamp(),
+                        readTimestamp(options),
                         args,
                         &w,
                     ) catch {}; // ziglint-ignore: Z026
@@ -638,6 +649,7 @@ pub fn Singleton(comptime options: Options) type {
 
             if (comptime builtin.is_test) {
                 if (!initialized) {
+                    if (@backingInt(mapped) > @backingInt(test_level.load(.monotonic))) return;
                     var msg_buf: [512]u8 = undefined;
                     var mw: Io.Writer = .fixed(&msg_buf);
                     mw.print(fmt, args) catch {}; // ziglint-ignore: Z026
@@ -649,7 +661,7 @@ pub fn Singleton(comptime options: Options) type {
                         scope,
                         mapped,
                         mw.buffered(),
-                        timestamp(),
+                        readTimestamp(options),
                         .{},
                         &w,
                     ) catch {}; // ziglint-ignore: Z026
@@ -685,17 +697,32 @@ pub fn Singleton(comptime options: Options) type {
         }
 
         pub fn setLevel(level: Level) void {
-            requireInit("setLevel");
+            if (comptime builtin.is_test) {
+                if (!initialized) {
+                    test_level.store(level, .monotonic);
+                    return;
+                }
+            } else {
+                requireInit("setLevel");
+            }
             instance.setLevel(level);
         }
 
         pub fn getLevel() Level {
-            requireInit("getLevel");
+            if (comptime builtin.is_test) {
+                if (!initialized) return test_level.load(.monotonic);
+            } else {
+                requireInit("getLevel");
+            }
             return instance.getLevel();
         }
 
         pub fn dropped() u64 {
-            requireInit("dropped");
+            if (comptime builtin.is_test) {
+                if (!initialized) return 0;
+            } else {
+                requireInit("dropped");
+            }
             return instance.dropped();
         }
 
@@ -1585,6 +1612,59 @@ test "uninitialized singleton in tests exercises serializers without leaking" {
     UninitLog.scoped(.net).warn("uninit scoped", .{ .c = Counter{ .calls = &calls } });
     UninitLog.stdLogFn(.info, .std_test, "uninit hook {f}", .{Counter{ .calls = &calls }});
     try testing.expectEqual(3, calls);
+
+    // Uninitialized test-mode respects the runtime level filter and
+    // reports zero drops.
+    try testing.expectEqual(Level.info, UninitLog.getLevel());
+    try testing.expectEqual(0, UninitLog.dropped());
+    UninitLog.debug("filtered out", .{ .c = Counter{ .calls = &calls } });
+    UninitLog.stdLogFn(.debug, .std_test, "filtered {f}", .{Counter{ .calls = &calls }});
+    try testing.expectEqual(3, calls);
+
+    UninitLog.setLevel(.debug);
+    defer UninitLog.setLevel(.info);
+    try testing.expectEqual(Level.debug, UninitLog.getLevel());
+    UninitLog.debug("now runs", .{ .c = Counter{ .calls = &calls } });
+    try testing.expectEqual(4, calls);
+}
+
+test "Options.timestamp supplies cold-thread time and logfmt start" {
+    const MockClock = struct {
+        var now_ns: i96 = 1_000_000 * time.ns_per_us;
+
+        fn read() Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+
+    const CustomLogfmt = Logger(.{
+        .format = .logfmt,
+        .ring = .{ .slot_size = 512, .wake = .none },
+        .timestamp = MockClock.read,
+    });
+
+    MockClock.now_ns = 1_000_000 * time.ns_per_us;
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    var logger: CustomLogfmt = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &w, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    // Cold thread reads MockClock.read (12.345ms after init start).
+    clearTimestamp();
+    MockClock.now_ns = 1_012_345 * time.ns_per_us;
+    logger.info(.clock, "cold", .{});
+
+    // Cached thread timestamp overrides the fallback while sharing the
+    // same start time base (25.000ms after init start).
+    setTimestamp(.fromNanoseconds(1_025_000 * time.ns_per_us));
+    defer clearTimestamp();
+    logger.info(.clock, "warm", .{});
+
+    logger.drain();
+    const out = w.buffered();
+    try testing.expect(mem.find(u8, out, "+  12.345ms") != null);
+    try testing.expect(mem.find(u8, out, "+  25.000ms") != null);
 }
 
 test "exhaustive and non-exhaustive enums serialize by tag or backing int" {
