@@ -123,7 +123,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`intern`](api/#stdx.intern)                                 | A string pool with stable `u32` ids. Names are copied into chunks, so an intern allocates only when a chunk fills.                                                                |
 | [`jsonc`](api/#stdx.jsonc)                                   | JSON with `//` and `/* */` comments and trailing commas. The scrub keeps every byte offset for `std.json` diagnostics.                                                            |
 | [`lru`](api/#stdx.lru)                                       | A fixed-capacity LRU cache with no allocator and no eviction callback.                                                                                                            |
-| [`mem`](api/#stdx.mem)                                       | Fixed-size byte values and memory scans.                                                                                                                                          |
+| [`mem`](api/#stdx.mem)                                       | Fixed-size byte values, memory scans, and a word-boundary search that takes the byte class from the caller.                                                                       |
 | [`multi_array`](api/#stdx.multi_array)                       | Struct-of-arrays types with the storage inside the value.                                                                                                                         |
 | [`net`](api/#stdx.net)                                       | IPv4 addresses and CIDR prefixes, after Go's `net/netip`: parse, classify, order, step, and test containment. `Ip4Endpoint` holds octets and port; `HostPort` splits config text. |
 | [`once`](api/#stdx.once)                                     | Set-once values and lazy initialization, single-threaded and thread-safe.                                                                                                         |
@@ -132,7 +132,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`prefix_map`](api/#stdx.prefix_map)                         | A compressed radix tree for exact and longest-prefix lookups.                                                                                                                     |
 | [`priority_queue`](api/#stdx.priority_queue)                 | A priority queue with a fixed capacity.                                                                                                                                           |
 | [`random`](api/#stdx.random)                                 | Secure random bytes without an `Io` value.                                                                                                                                        |
-| [`set`](api/#stdx.set)                                       | A bounded set with set algebra.                                                                                                                                                   |
+| [`set`](api/#stdx.set)                                       | A set with set algebra: bounded, or growing through an allocator.                                                                                                                 |
 | [`slot`](api/#stdx.slot)                                     | A fixed-capacity pool over caller-owned entries, with intrusive links and acquisition-order iteration.                                                                            |
 | [`slot_ring`](api/#stdx.slot_ring)                           | A bounded MPSC ring for log lines: producers never block, and one consumer drains. Linux only.                                                                                    |
 | [`sort`](api/#stdx.sort)                                     | A stable integer radix sort, and selection of the k-th element.                                                                                                                   |
@@ -147,7 +147,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 
 # Choosing a container
 
-Most stdx containers have a fixed capacity. The capacity is part of the type, the storage is inside the value, and no allocator is involved. One container, `swiss`, grows at runtime and uses an allocator. `slot.Pool` takes its entries as a slice, so its capacity is runtime while its storage stays the caller's.
+Most stdx containers have a fixed capacity. The capacity is part of the type, the storage is inside the value, and no allocator is involved. Two containers grow at runtime and use an allocator: `swiss` and `set.Growing`. `slot.Pool` takes its entries as a slice, so its capacity is runtime while its storage stays the caller's.
 
 Find the need in the table. Then read the section for that type in [Fixed-capacity containers](#fixed-capacity-containers).
 
@@ -161,6 +161,7 @@ Find the need in the table. Then read the section for that type in [Fixed-capaci
 | A map that keeps insertion order                      | `bounded_array_hash_map.Auto` or `.String` | Fixed capacity.                                                                                                    |
 | The N most recent entries, evicting the rest          | `lru.Auto` or `.String`                    | Fixed capacity. A hit moves to the front.                                                                          |
 | A set                                                 | `set.Auto` or `.String`                    | A map with no values, plus set algebra.                                                                            |
+| A set of a size you learn at runtime                  | `set.Growing.Auto` or `.String`            | Uses an allocator. Order is not insertion order.                                                                   |
 | A set of indices in a reused workspace                | `bit_set.Scratch`                          | Reset clears only a validity map.                                                                                  |
 | A constant lookup table                               | `static_map.Auto` or `.String`             | Built at compile time from a literal. Not the same as `std.StaticStringMap`: see below.                            |
 | A cheap "have I seen this" test                       | `bloom.Auto` or `.String`                  | Can report a key that was never added. See [Probabilistic data structures](#probabilistic-data-structures).        |
@@ -178,7 +179,7 @@ Find the need in the table. Then read the section for that type in [Fixed-capaci
 
 ## Pick std or swiss when
 
-- The size depends on input that you do not control. A fixed capacity turns a large input into `error.NoSpaceLeft`.
+- The size depends on input that you do not control. A fixed capacity turns a large input into `error.NoSpaceLeft`. `set.Growing` and `swiss` take the size at runtime instead.
 - The container is large and rarely full. A copy moves the whole capacity, used or not.
 - You need `std.ArrayList` features that the fixed types lack.
 
@@ -192,7 +193,7 @@ Find the need in the table. Then read the section for that type in [Fixed-capaci
 
 A fixed-capacity container never allocates and never grows. `buffer.Array` stores its elements inside the value, so the capacity is a comptime parameter: `buffer.Array(u8, 16)` and `buffer.Array(u8, 32)` are different types. `buffer.Slice` and `buffer.Queue` borrow storage that the caller owns, so a copy of either copies the reference, not the storage.
 
-Two rules hold for every type on this page except `swiss`, which the last section covers:
+Two rules hold for every type on this page except `swiss` and `set.Growing`, which the last section covers:
 
 - No method takes an allocator, and no value needs a `deinit`.
 - Nothing grows. An operation that does not fit returns `error.NoSpaceLeft`, and a cursor operation that oversteps the storage panics.
@@ -267,6 +268,8 @@ When the map is full, `put` fails for a new key. It still updates an existing ke
 {{ load_data(path="examples/containers_set.zig", format="plain") | trim_end }}
 ```
 
+A set whose key count is known only at runtime is `set.Growing`, the same vocabulary and algebra over an allocator. [Grow when you must](#grow-when-you-must) covers it.
+
 ## Reuse a bitset
 
 `bit_set.Scratch(capacity)` is a fixed-capacity set of indices for a workspace that runs many requests. It has no by-value constructor: declare it `undefined` and call `clear` once, because returning or copying the value would copy the whole backing. The same call starts each later generation. A data word is zeroed the first time `set` touches it, so a reset costs the words a request touched, not the whole capacity.
@@ -305,10 +308,16 @@ For string keys, use std unless you want one of those properties from `static_ma
 
 ## Grow when you must
 
-`swiss` is the exception. It is a resizable hash map, so every call that can allocate takes the allocator, and the value does not store it. The map keeps the key slices that you give it, so the keys must outlive the map.
+`swiss` is a resizable hash map. Every call that can allocate takes the allocator, and the value does not store it. The map keeps the key slices that you give it, so the keys must outlive the map.
 
 ```zig
 {{ load_data(path="examples/containers_swiss_map.zig", format="plain") | trim_end }}
+```
+
+`set.Growing` is the bounded set without the capacity, for a key count that is known only at runtime. `add` and `unite` take the allocator, and `deinit` releases the table. The algebra is the same one the bounded form uses, so the two answer alike on the same keys. An empty set holds no storage. The first `add` allocates, and a later add allocates only when the table is full. Iteration order follows the hash, not the insertion order.
+
+```zig
+{{ load_data(path="examples/containers_set_growing.zig", format="plain") | trim_end }}
 ```
 
 # Probabilistic data structures
@@ -1094,6 +1103,16 @@ The module also adds vectorized scans. `findScalarLast` walks backwards and `fin
 
 ```zig
 {{ load_data(path="examples/mem_secret.zig", format="plain") | trim_end }}
+```
+
+## Find a name in text
+
+A scan for a name in a script is not a scan for a substring. `source_env` is not a mention of `source`, and `realpath.dirname` is one name rather than two. The bytes that continue a shell name are `[A-Za-z0-9_.]`, which is wider than an alphanumeric run.
+
+`mem.findWord` returns where a whole word starts, or null. `mem.tokenizeWords` walks every word in the buffer. Both take the byte class from the caller, so neither assumes the shell's rule. `mem.isShellNameByte` is that class for shell names, so the rule is written once.
+
+```zig
+{{ load_data(path="examples/mem_words.zig", format="plain") | trim_end }}
 ```
 
 ## Random bytes
