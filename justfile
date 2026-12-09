@@ -46,6 +46,11 @@ test-fast:
 fuzz LIMIT="10M":
     zig build fuzz -Doptimize=safe --fuzz={{ LIMIT }}
 
+[doc("Run the Duration.parse differential oracle against Go, in the oracle devShell")]
+[group("test")]
+oracle:
+    nix develop .#oracle --command sh -c 'cd docs/slop/parse-duration && go run .'
+
 [doc("Lint: ziglint, the ast-grep rules, Zig, Nix, Markdown and CSS, the workflows, and justfile formatting")]
 [group("lint")]
 lint:

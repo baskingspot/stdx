@@ -25,7 +25,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
-- [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, and a log rate limiter.
+- [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
 - [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, secure random, and buffered stdio.
@@ -869,6 +869,18 @@ Use the `from{unit}Comptime` constructors for known values. They return plain va
 ```
 
 Use `.awake` for elapsed time and deadlines. The compact timestamp does not carry a clock identity. Do not mix values from two clocks.
+
+## Parse a duration
+
+`Duration.parse` reads Go's `time.ParseDuration` syntax: a run of `<number><unit>` components, units `ns`, `us`, `µs`, `μs`, `ms`, `s`, `m`, and `h`, and a bare `0` as the only unitless value. A fraction is allowed on any component, so `1.5h30m` and `10.5s4m` parse. This is the text `direnv.toml` and `DIRENV_WARN_TIMEOUT` carry.
+
+```zig
+{{ load_data(path="examples/time_parse.zig", format="plain") | trim_end }}
+```
+
+The error set names the failure: `InvalidSyntax`, `MissingUnit`, `InvalidUnit`, `Negative`, or `Overflow`. A leading `-` is accepted only when the exact value is zero, so `-0` is zero and `-5s` is `error.Negative`. The range is the full `u64`, wider than Go's `int64`; `toStd` widens every parsed value for a std wait.
+
+Fractions truncate to whole nanoseconds with exact decimal arithmetic. Go computes the fraction in `float64`, so the two disagree at the last nanosecond on a long fraction: `0.3333333333333333333h` is `20m` in Go and one nanosecond less here. Use `parseComptime` to parse a literal and report a bad one at compile time.
 
 ## Measure a deadline
 

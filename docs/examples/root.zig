@@ -76,6 +76,7 @@ pub const sort_radix = @import("sort_radix.zig");
 pub const stdio_stream = @import("stdio_stream.zig");
 pub const time_cached_clock = @import("time_cached_clock.zig");
 pub const time_deadline = @import("time_deadline.zig");
+pub const time_parse = @import("time_parse.zig");
 pub const time_rate_limit = @import("time_rate_limit.zig");
 pub const time_rfc3339 = @import("time_rfc3339.zig");
 pub const time_values = @import("time_values.zig");

@@ -42,6 +42,13 @@
             ];
             packages = project;
           };
+
+          # The differential oracle for `Duration.parse` needs Go next to Zig.
+          # It is a test-only tool, so it stays out of the default shell.
+          devShells.oracle = pkgs.mkShell {
+            inputsFrom = [ config.devShells."zig-0-17" ];
+            packages = [ pkgs.go ];
+          };
         };
     };
 }

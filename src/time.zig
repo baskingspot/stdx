@@ -15,6 +15,8 @@
 //!
 //! `Duration`, `Timestamp`, and their optional forms pack timeouts into one
 //! 64-bit word while distinguishing elapsed time from a clock reading.
+//! `Duration.parse` reads Go's duration text, the syntax a config value or an
+//! environment variable carries.
 //!
 //! `writeRfc3339` turns an `Io.Timestamp` into UTC RFC 3339 text with a
 //! comptime fractional width, for log lines and protocol headers.
