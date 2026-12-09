@@ -37,6 +37,7 @@ pub const jsonc_config = @import("jsonc_config.zig");
 pub const jsonc_diagnostics = @import("jsonc_diagnostics.zig");
 pub const lru_cache = @import("lru_cache.zig");
 pub const mem_secret = @import("mem_secret.zig");
+pub const mem_words = @import("mem_words.zig");
 pub const net_classify = @import("net_classify.zig");
 pub const net_host_port = @import("net_host_port.zig");
 pub const net_key = @import("net_key.zig");

@@ -123,7 +123,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`intern`](api/#stdx.intern)                                 | A string pool with stable `u32` ids. Names are copied into chunks, so an intern allocates only when a chunk fills.                                                                |
 | [`jsonc`](api/#stdx.jsonc)                                   | JSON with `//` and `/* */` comments and trailing commas. The scrub keeps every byte offset for `std.json` diagnostics.                                                            |
 | [`lru`](api/#stdx.lru)                                       | A fixed-capacity LRU cache with no allocator and no eviction callback.                                                                                                            |
-| [`mem`](api/#stdx.mem)                                       | Fixed-size byte values and memory scans.                                                                                                                                          |
+| [`mem`](api/#stdx.mem)                                       | Fixed-size byte values, memory scans, and a word-boundary search that takes the byte class from the caller.                                                                       |
 | [`multi_array`](api/#stdx.multi_array)                       | Struct-of-arrays types with the storage inside the value.                                                                                                                         |
 | [`net`](api/#stdx.net)                                       | IPv4 addresses and CIDR prefixes, after Go's `net/netip`: parse, classify, order, step, and test containment. `Ip4Endpoint` holds octets and port; `HostPort` splits config text. |
 | [`once`](api/#stdx.once)                                     | Set-once values and lazy initialization, single-threaded and thread-safe.                                                                                                         |
@@ -1103,6 +1103,16 @@ The module also adds vectorized scans. `findScalarLast` walks backwards and `fin
 
 ```zig
 {{ load_data(path="examples/mem_secret.zig", format="plain") | trim_end }}
+```
+
+## Find a name in text
+
+A scan for a name in a script is not a scan for a substring. `source_env` is not a mention of `source`, and `realpath.dirname` is one name rather than two. The bytes that continue a shell name are `[A-Za-z0-9_.]`, which is wider than an alphanumeric run.
+
+`mem.findWord` returns where a whole word starts, or null. `mem.tokenizeWords` walks every word in the buffer. Both take the byte class from the caller, so neither assumes the shell's rule. `mem.isShellNameByte` is that class for shell names, so the rule is written once.
+
+```zig
+{{ load_data(path="examples/mem_words.zig", format="plain") | trim_end }}
 ```
 
 ## Random bytes

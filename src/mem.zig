@@ -1,7 +1,8 @@
 //! Memory extensions to `std.mem`.
 //!
 //! Fixed-size byte values and memory scans that std leaves to hand-rolled
-//! code.
+//! code. The word scans take the byte class from the caller, because which
+//! bytes continue a word belongs to the format and not to the scan.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -368,4 +369,175 @@ test findAny {
         mem.findAny(u24, &wide, &.{ 9, 6 }),
         findAny(u24, &wide, &.{ 9, 6 }),
     );
+}
+
+/// Return the index of the first whole word `needle` in `haystack`, or null.
+///
+/// `is_word` is the caller's byte class: the bytes that continue a word. A
+/// match counts only when the bytes on either side of it fall outside the
+/// class, so the boundary rule follows the format instead of being baked in
+/// here. With `_` and `.` in the class, `source_env` is not a mention of
+/// `source`, and `realpath.dirname` is one name rather than two. The boolean
+/// question is this call compared against null.
+///
+/// `needle` must be non-empty and is expected to consist of word bytes.
+pub fn findWord(
+    haystack: []const u8,
+    needle: []const u8,
+    comptime is_word: fn (byte: u8) bool,
+) ?usize {
+    if (needle.len == 0) return null;
+    var start: usize = 0;
+    while (mem.findPos(u8, haystack, start, needle)) |at| {
+        const end = at + needle.len;
+        const left_boundary = at == 0 or !is_word(haystack[at - 1]);
+        const right_boundary = end == haystack.len or !is_word(haystack[end]);
+        if (left_boundary and right_boundary) return at;
+        start = at + 1;
+    }
+    return null;
+}
+
+test findWord {
+    // An `.envrc` in miniature. `source` appears only inside `source_env`.
+    const script =
+        \\use nixpkgs
+        \\source_env .envrc.local
+        \\realpath.dirname "$0"
+    ;
+
+    // `_` is a word byte, so `source_env` is not a mention of `source`.
+    // `std.mem.find` finds one, which is the mistake this function exists
+    // to prevent.
+    try testing.expect(mem.find(u8, script, "source") != null);
+    try testing.expectEqual(@as(?usize, null), findWord(script, "source", isShellNameByte));
+    try testing.expectEqual(
+        @as(?usize, mem.find(u8, script, "source_env").?),
+        findWord(script, "source_env", isShellNameByte),
+    );
+
+    // `.` is a word byte, so `realpath.dirname` is one name and neither half
+    // stands alone.
+    try testing.expectEqual(
+        @as(?usize, mem.find(u8, script, "realpath.dirname").?),
+        findWord(script, "realpath.dirname", isShellNameByte),
+    );
+    try testing.expectEqual(@as(?usize, null), findWord(script, "realpath", isShellNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord(script, "dirname", isShellNameByte));
+
+    // The class decides, not the function: with `_` outside it, the same text
+    // matches `source` at the start of `source_env`.
+    try testing.expect(findWord(script, "source", std.ascii.isAlphanumeric) != null);
+
+    // Boundaries at the ends of the buffer.
+    try testing.expectEqual(@as(?usize, 0), findWord("source", "source", isShellNameByte));
+    try testing.expectEqual(@as(?usize, 0), findWord("source x", "source", isShellNameByte));
+
+    // A later match wins when an earlier one is inside a longer name.
+    try testing.expectEqual(
+        @as(?usize, 13),
+        findWord("source_env x source", "source", isShellNameByte),
+    );
+
+    // A suffix of a longer name is not a word.
+    try testing.expectEqual(@as(?usize, null), findWord("source_env", "env", isShellNameByte));
+
+    // Nothing to match.
+    try testing.expectEqual(@as(?usize, null), findWord("anything", "", isShellNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord("ab", "abc", isShellNameByte));
+}
+
+/// A walk over the words of a buffer, where `is_word` decides the bytes that
+/// continue one, as in `findWord`. The words are borrowed slices into the
+/// buffer, and the bytes between them are skipped.
+pub fn WordIterator(comptime is_word: fn (byte: u8) bool) type {
+    return struct {
+        const Self = @This();
+
+        buffer: []const u8,
+        index: usize,
+
+        /// A walk over `buffer`.
+        pub fn init(buffer: []const u8) Self {
+            return .{ .buffer = buffer, .index = 0 };
+        }
+
+        /// The next word, or null at the end of the buffer.
+        pub fn next(self: *Self) ?[]const u8 {
+            const buffer = self.buffer;
+            var i = self.index;
+            while (i < buffer.len and !is_word(buffer[i])) i += 1;
+            if (i == buffer.len) {
+                self.index = i;
+                return null;
+            }
+            const start = i;
+            while (i < buffer.len and is_word(buffer[i])) i += 1;
+            self.index = i;
+            return buffer[start..i];
+        }
+
+        /// The next word, without consuming it.
+        pub fn peek(self: *Self) ?[]const u8 {
+            const index = self.index;
+            defer self.index = index;
+            return self.next();
+        }
+
+        /// The bytes the walk has not consumed.
+        pub fn rest(self: *Self) []const u8 {
+            return self.buffer[self.index..];
+        }
+    };
+}
+
+/// A walk over the words of `buffer`, with `is_word` as in `findWord`:
+/// `tokenizeWords(isShellNameByte, script)` yields the names a shell script
+/// mentions.
+pub fn tokenizeWords(
+    comptime is_word: fn (byte: u8) bool,
+    buffer: []const u8,
+) WordIterator(is_word) {
+    return .init(buffer);
+}
+
+test tokenizeWords {
+    // `$`, braces, and a pipe are boundaries. `source_env` and
+    // `realpath.dirname` each come back whole.
+    var words = tokenizeWords(isShellNameByte, "source_env ${x} realpath.dirname | y");
+    try testing.expectEqualStrings("source_env", words.next().?);
+    try testing.expectEqualStrings("x", words.next().?);
+    try testing.expectEqualStrings("realpath.dirname", words.next().?);
+    try testing.expectEqualStrings("y", words.next().?);
+    try testing.expectEqual(@as(?[]const u8, null), words.next());
+
+    // peek leaves the walk where it was.
+    var peeked = tokenizeWords(isShellNameByte, "a b");
+    try testing.expectEqualStrings("a", peeked.peek().?);
+    try testing.expectEqualStrings("a", peeked.next().?);
+    try testing.expectEqualStrings("b", peeked.peek().?);
+    try testing.expectEqualStrings("b", peeked.next().?);
+    try testing.expectEqual(@as(?[]const u8, null), peeked.peek());
+
+    // rest starts where the last word ended.
+    var rest = tokenizeWords(isShellNameByte, "alpha.beta gamma");
+    try testing.expectEqualStrings("alpha.beta", rest.next().?);
+    try testing.expectEqualStrings(" gamma", rest.rest());
+
+    // Nothing to walk: an empty buffer, and one with no word bytes in it.
+    var empty = tokenizeWords(isShellNameByte, "");
+    try testing.expectEqual(@as(?[]const u8, null), empty.next());
+    var none = tokenizeWords(isShellNameByte, " $/ ");
+    try testing.expectEqual(@as(?[]const u8, null), none.next());
+    try testing.expectEqualStrings("", none.rest());
+}
+
+/// The shell's name byte class: `[A-Za-z0-9_.]`. A shell name continues
+/// through `_` and `.`, so `source_env` is one name and `realpath.dirname` is
+/// one, and a scan of an `.envrc` for `source` must not count the first.
+///
+/// It is two lines here, next to the primitive it belongs to, so the rule is
+/// written once instead of once per call site.
+pub fn isShellNameByte(byte: u8) bool {
+    return std.ascii.isAlphanumeric(byte) or byte == '_' or byte == '.';
 }

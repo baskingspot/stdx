@@ -9,6 +9,7 @@ All notable changes to stdx are recorded here. The format follows
 
 - `net.Ip4Endpoint.fromSockaddrIn`: the inverse of `toSockaddrIn`, for a kernel `sockaddr.in` that a call such as `accept` or `getsockname` filled.
 - `set.Growing`: the set vocabulary and algebra over `std.hash_map.HashMapUnmanaged`, for a key count that is known only at runtime. `Custom`, `Auto`, and `String` match the bounded constructors. `add` and `unite` take the allocator, `empty` holds no storage, and `deinit` frees the table. One algebra serves both forms, so they answer alike on the same keys.
+- `mem.findWord` and `mem.tokenizeWords`: a whole-word search and a word walk, where the caller supplies the byte class that continues a word. `mem.isShellNameByte` is the class for shell names, so `source_env` is not a mention of `source` and `realpath.dirname` is one name.
 
 ## [0.7.0] - 2026-12-02
 
