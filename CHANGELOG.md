@@ -5,9 +5,18 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+The next release is 0.9.0. The `dotenv` changes below are source breaks:
+`Entry` gains a required `quote` field, `Doc.entries` becomes `[]Entry`, `Doc`
+gains `dialect`, `expand` now takes `*Doc`, and `Error` gains `InvalidLine`.
+
 ### Added
 
 - `time.Duration.parse` and `parseComptime`: Go's `time.ParseDuration` text (`300ms`, `1.5h`, `2h45m`), integer-only and exact, with `ParseError` naming `InvalidSyntax`, `MissingUnit`, `InvalidUnit`, `Negative`, and `Overflow`. It accepts the full `u64` range and rejects a negative value the type cannot hold.
+- `dotenv.Dialect.ruby`, the `.env` grammar bkeepers/dotenv and direnv accept: dotted keys, `:` separators, `#` ending an unquoted value, greedy quoted values, multiline values, and direnv's double-quote decoding. `dotenv.expand` and `parseExpanded` add `$VAR`, `${VAR}`, and `${VAR:-fallback}` through a caller-supplied environment lookup while `parse` stays allocation-free. Records already parsed take precedence, a single-quoted value is literal, and an empty environment value takes the fallback. `Error.InvalidLine` names a line the ruby grammar rejects.
+
+### Changed
+
+- `dotenv.Entry` gains `quote`, `Doc` gains `dialect`, and `Doc.entries` is `[]Entry`, so `expand` can repoint values at its buffer. `expand` now takes `*Doc` and returns `error.WrongDialect` for a strict document; `parseExpanded` returns `ParseExpandedError`, the union of parse and expansion errors. `parse` with the default `.strict` dialect returns the same values as before.
 
 ## [0.8.0] - 2026-12-09
 

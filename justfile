@@ -51,6 +51,11 @@ fuzz LIMIT="10M":
 oracle:
     nix develop .#oracle --command sh -c 'cd docs/slop/parse-duration && go run .'
 
+[doc("Run the dotenv differential oracle against direnv's parser, in the oracle devShell")]
+[group("test")]
+dotenv-oracle:
+    nix develop .#oracle --command sh -c 'cd docs/slop/dotenv-direnv && go run .'
+
 [doc("Lint: ziglint, the ast-grep rules, Zig, Nix, Markdown and CSS, the workflows, and justfile formatting")]
 [group("lint")]
 lint:

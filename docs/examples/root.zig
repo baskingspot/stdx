@@ -26,6 +26,7 @@ pub const containers_static_map = @import("containers_static_map.zig");
 pub const containers_swiss_map = @import("containers_swiss_map.zig");
 pub const containers_ultraloglog = @import("containers_ultraloglog.zig");
 pub const dotenv_diagnostic = @import("dotenv_diagnostic.zig");
+pub const dotenv_direnv = @import("dotenv_direnv.zig");
 pub const dotenv_load = @import("dotenv_load.zig");
 pub const enums_classify = @import("enums_classify.zig");
 pub const hash_crc32c = @import("hash_crc32c.zig");
