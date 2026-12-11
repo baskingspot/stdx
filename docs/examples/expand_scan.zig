@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const expand = @import("stdx").shell.expand;
 
 // A format that carries variable references needs the syntax and nothing
@@ -67,7 +68,7 @@ const Environment = struct {
 
     variables: []const Variable,
 
-    pub fn get(self: Environment, name: []const u8) ?[]const u8 {
+    pub fn get(self: *const Environment, name: []const u8) ?[]const u8 {
         for (self.variables) |variable| {
             if (std.mem.eql(u8, variable.name, name)) return variable.value;
         }
