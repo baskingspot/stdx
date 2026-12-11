@@ -25,6 +25,7 @@ pub const containers_set_growing = @import("containers_set_growing.zig");
 pub const containers_static_map = @import("containers_static_map.zig");
 pub const containers_swiss_map = @import("containers_swiss_map.zig");
 pub const containers_ultraloglog = @import("containers_ultraloglog.zig");
+pub const ct_check = @import("ct_check.zig");
 pub const dotenv_diagnostic = @import("dotenv_diagnostic.zig");
 pub const dotenv_direnv = @import("dotenv_direnv.zig");
 pub const dotenv_load = @import("dotenv_load.zig");

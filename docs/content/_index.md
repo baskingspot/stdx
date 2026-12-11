@@ -25,6 +25,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
+- [Constant-time masks](#constant-time-masks): `ct.eq`, `ct.ne`, `ct.lt`, `ct.isZero`, and `ct.isNonZero` answer a mask instead of a bool, and `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
@@ -114,6 +115,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`BoundedWriter`](api/#stdx.BoundedWriter)                   | An `Io.Writer` over an allocated buffer with a hard byte limit. It fails at the limit instead of growing.                                                                           |
 | [`buffer`](api/#stdx.buffer)                                 | Fixed-capacity buffers. `Array` owns its storage. `Slice` and `Queue` borrow it, and `Queue` consumes from the front.                                                               |
 | [`count_min`](api/#stdx.count_min)                           | Fixed-capacity Count-Min Sketches for approximate frequency counts, with conservative updates, merging, and halving.                                                                |
+| [`ct`](api/#stdx.ct)                                         | Constant-time masks over integers, arrays, and slices: masked compares, select and swap, a value barrier, and a masked table read.                                                  |
 | [`cuckoo`](api/#stdx.cuckoo)                                 | Fixed-capacity Cuckoo filters: approximate membership with removal and SIMD bucket probes.                                                                                          |
 | [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser for the strict grammar and the `.ruby` grammar direnv accepts: borrowed slices, expansion as a caller-supplied layer, and the line number when a line does not fit. |
 | [`enums`](api/#stdx.enums)                                   | Switch on a byte string: generate an open or closed enum from a list, or look up an existing enum.                                                                                  |
@@ -859,6 +861,44 @@ These types are IPv4 only. `Ip4.parse` rejects IPv6 text, and `Prefix4.parse` re
 ```zig
 {{ load_data(path="examples/uuid_roundtrip.zig", format="plain") | trim_end }}
 ```
+
+# Constant-time masks
+
+A comparison on a secret returns a mask, not a `bool`: all ones when the condition holds, zero when it does not. A mask composes with bitwise operators, `select`, and `swap` without a branch. The call to `ct.declassify` is the one place a mask becomes a branch.
+
+## Compare a secret
+
+`ct.eq` and `ct.ne` compare integers, arrays, and slices. `ct.lt` compares integers by value and arrays or slices lexicographically. `ct.isZero` and `ct.isNonZero` test a whole value. The mask has the element type of the operand, so it combines with `&`, `|`, and `~` at no conversion cost.
+
+Two slices compare only when their lengths are equal. Length is public, and a mismatch returns zero for `eq` without reading either buffer.
+
+```zig
+{{ load_data(path="examples/ct_check.zig", format="plain") | trim_end }}
+```
+
+Call `ct.classify` on the received bytes and `ct.declassify` on the result before the first branch. The two functions forward `std.crypto.timing_safe`. Under Valgrind memcheck, a branch on a classified byte fails the run.
+
+## Keep the select bitwise
+
+`ct.select(mask, a, b)` returns `a` when the mask is all ones and `b` when it is zero. `ct.swap(mask, *a, *b)` exchanges two values. `ct.selectBytes(mask, out, a, b)` selects a whole byte slice.
+
+The compiler recognizes a mask built from a comparison and folds the select into one conditional move. A conditional move is constant time, but the recognition depends on the optimizer. Pass the mask through `ct.valueBarrier` when both expressions are in one function:
+
+```zig
+const chosen = ct.select(ct.valueBarrier(mask), a, b);
+```
+
+`ct.valueBarrier` returns its argument through a register, so the optimizer cannot fold the expression that built it across the call. A value wider than a machine word is split into words and stays in registers. On a target without general-purpose registers, SPIR-V returns the value unchanged and wasm spills it to memory.
+
+## Read a small table
+
+`ct.lookup` reads every entry of a table and returns the entry at a secret index. An index outside the table returns zero. The table length is public and the index is not.
+
+The loop touches every cache line in the table. Use it for a table that fits in one or two cache lines, such as an S-box or an alphabet.
+
+## Know the limits
+
+This module does not defend cache timing, speculation, instructions whose latency depends on an operand value, or division and modulo on secrets. `ct.lookup` is only for a table that fits in one or two cache lines. The type system does not stop a branch on a mask. Every `ct.declassify` call is the review point.
 
 # Timekeeping
 
