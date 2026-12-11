@@ -71,14 +71,14 @@
 //! file larger than either reports `error.EntriesFull` or
 //! `error.ScratchFull` rather than growing.
 //!
-//! Expansion is a second layer. `expand` repoints values at a caller buffer
-//! and takes the environment as a caller-supplied lookup, so the parser never reads one
-//! itself. Its `Dialect.ruby` rule is `$VAR`, `${VAR}`, and `${VAR:-fallback}`;
-//! the last is direnv's addition to Ruby's own `$VAR` and `${VAR}`. Names
-//! already in the entries take precedence over the environment, exactly as
-//! direnv resolves them. Only a `.ruby` document expands; a strict document
-//! returns `error.WrongDialect` rather than guessing at its already-decoded
-//! escapes. `parseExpanded` composes the two layers.
+//! Expansion is a second layer. `expand` repoints values at a caller buffer and
+//! takes the environment as a caller-supplied lookup, so the parser never reads
+//! one itself. Its `Dialect.ruby` rule is `$VAR`, `${VAR}`, and
+//! `${VAR:-fallback}`; the last is direnv's addition to Ruby's own `$VAR` and
+//! `${VAR}`. Names already in the entries take precedence over the environment,
+//! exactly as direnv resolves them. Only a `.ruby` document expands; a strict
+//! document returns `error.WrongDialect` rather than guessing at its
+//! already-decoded escapes. `parseExpanded` composes the two layers.
 
 const std = @import("std");
 const ascii = std.ascii;

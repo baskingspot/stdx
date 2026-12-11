@@ -5,7 +5,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
-The next release is 0.9.0. The `dotenv` changes below are source breaks:
+This release is 0.9.0. The `dotenv` changes below are source breaks:
 `Entry` gains a required `quote` field, `Doc.entries` becomes `[]Entry`, `Doc`
 gains `dialect`, `expand` now takes `*Doc`, and `Error` gains `InvalidLine`.
 
