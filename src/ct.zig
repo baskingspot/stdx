@@ -12,6 +12,11 @@
 //! not stop a caller from branching on one, so every `declassify` call is the
 //! grep point for a review.
 //!
+//! This is the mask-first layer above `std.crypto.timing_safe`. A predicate
+//! answers a mask and `select` takes it directly. `valueBarrier` is always
+//! applied: there is no mitigation level to turn off, because the fast path
+//! is silent. `docs/slop/ct.md` has the comparison with std's surface.
+//!
 //! Out of scope: cache timing, speculation, instructions whose latency
 //! depends on an operand value, and division or modulo on secrets. `lookup`
 //! reads the whole table, so it only defends a table that fits in one or two
@@ -199,7 +204,7 @@ pub fn isNonZero(a: anytype) Mask(@TypeOf(a)) {
 /// Choose `a` when `mask` is all ones and `b` when it is zero.
 ///
 /// The mask and both values have one type. The result is bitwise, not a
-/// conditional move: build the mask, pass it through `barrier` if the
+/// conditional move: build the mask, pass it through `valueBarrier` if the
 /// compiler can see how it was built, then select with it.
 pub inline fn select(mask: anytype, a: @TypeOf(mask), b: @TypeOf(mask)) @TypeOf(mask) {
     const T = @TypeOf(mask);
@@ -280,45 +285,56 @@ fn maskFromUsize(comptime T: type, mask: usize) T {
 /// A mask built from a comparison and consumed by `select` is otherwise one
 /// pattern the backend may recognize and lower as a conditional move. That
 /// lowering is constant time, but it depends on a pass scheduler this module
-/// does not control, so the barrier keeps the select bitwise. The cost
-/// is the register round trip. On a target without general-purpose registers,
-/// or for a value wider than a C long, the value round-trips through memory
-/// instead.
-pub inline fn barrier(x: anytype) @TypeOf(x) {
+/// does not control, so the barrier keeps the select bitwise. The cost is the
+/// register round trip.
+///
+/// The body follows `std.crypto.timing_safe.valueBarrier`: a value wider than
+/// a machine word is split into words, so a `u128` stays in registers. A
+/// target without general-purpose registers has no register to name; SPIR-V
+/// returns the value unchanged, and wasm uses the register form, which spills
+/// to memory.
+pub fn valueBarrier(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     comptime {
         if (@typeInfo(T) != .int) {
-            @compileError("ct.barrier takes an integer, found " ++ @typeName(T));
+            @compileError("ct.valueBarrier takes an integer, found " ++ @typeName(T));
         }
-        if (@bitSizeOf(T) == 0) @compileError("ct.barrier needs at least one bit");
     }
     if (@inComptime()) return x;
 
-    if (comptime fitsInRegister(T)) {
-        const bits = @bitSizeOf(T);
-        const W = @Int(
-            @typeInfo(T).int.signedness,
-            @max(8, math.ceilPowerOfTwoAssert(u16, bits)),
-        );
-        var out: W = x;
-        asm volatile (""
-            : [value] "+r" (out),
-        );
-        return @truncate(out);
+    const bits = @bitSizeOf(T);
+    if (bits == 0) return x;
+    if (builtin.cpu.arch.isSpirV()) return x;
+
+    const U = @Int(.unsigned, bits);
+    const u: U = @bitCast(x);
+    const register_bits = if (is_wasm) 64 else @bitSizeOf(usize);
+    if (bits > register_bits) {
+        var r: U = 0;
+        inline for (0..@divCeil(bits, register_bits)) |i| {
+            const shift = i * register_bits;
+            const w: @Int(.unsigned, register_bits) = @truncate(u >> shift);
+            r |= @as(U, valueBarrier(w)) << shift;
+        }
+        return @bitCast(r);
     }
 
-    // The address form, the same trick as mem.doNotOptimizeAway: targets
-    // such as wasm and SPIR-V have no register for the constraint to name.
-    var out = x;
-    mem.doNotOptimizeAway(&out);
-    return out;
+    const R = @Int(.unsigned, math.ceilPowerOfTwoAssert(u16, @max(bits, 8)));
+    const w: R = u;
+    const hidden = if (builtin.zig_backend == .stage2_c and builtin.abi == .msvc) msvc: {
+        const optblocker = struct {
+            var zero: R = 0;
+            var ptr: *volatile R = &zero;
+        };
+        break :msvc w ^ optblocker.ptr.*;
+    } else asm (""
+        : [ret] "=r" (-> R),
+        : [x] "0" (w),
+    );
+    return @bitCast(@as(U, @truncate(hidden)));
 }
 
-fn fitsInRegister(comptime T: type) bool {
-    if (builtin.target.cpu.arch.isSpirV()) return false;
-    if (builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64) return false;
-    return @bitSizeOf(T) <= @bitSizeOf(c_long);
-}
+const is_wasm = builtin.cpu.arch == .wasm32 or builtin.cpu.arch == .wasm64;
 
 /// Mark memory as secret for Valgrind. A conditional jump or a load whose
 /// address depends on the marked bytes is reported as an uninitialized read.
@@ -521,10 +537,10 @@ test lookup {
     try testing.expectEqual(@as(i8, 0), lookup(&signed, 3));
 }
 
-test barrier {
+test valueBarrier {
     inline for (.{ u1, u8, u16, u32, u64, u128, i32, i64 }) |T| {
         const value: T = @truncate(0x5a);
-        try testing.expectEqual(value, barrier(value));
+        try testing.expectEqual(value, valueBarrier(value));
     }
 }
 
@@ -573,7 +589,7 @@ test "memcheck" {
     const b = [_]u8{ 9, 8, 7, 6 };
     var out: [4]u8 = undefined;
     selectBytes(equal, &out, &a, &b);
-    var barriered = barrier(equal);
+    var barriered = valueBarrier(equal);
     var selected = select(barriered, @as(u8, 0xaa), @as(u8, 0xbb));
 
     // Signed and wide comparisons.

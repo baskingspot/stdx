@@ -1,4 +1,4 @@
-//! Check that `ct.barrier` keeps a select bitwise.
+//! Check that `ct.valueBarrier` keeps a select bitwise.
 //!
 //! Build the probe for one target, then pass the target name and the emitted
 //! assembly:

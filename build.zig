@@ -64,18 +64,18 @@ pub fn build(b: *std.Build) void {
     const fuzz_step = b.step("fuzz", "Fuzz the module (built-in test runner)");
     fuzz_step.dependOn(&run_fuzz_tests.step);
 
-    // `ct.barrier` has to keep a select bitwise. Build the probe for both
+    // `ct.valueBarrier` has to keep a select bitwise. Build the probe for both
     // architectures, then compare the emitted instruction lines of the plain
     // and barriered bodies. Size alone would not tell them apart.
     const checker = b.addExecutable(.{
         .name = "check-barrier",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/export/check_barrier.zig"),
+            .root_source_file = b.path("tools/check_barrier.zig"),
             .target = b.graph.host,
-            .optimize = .Debug,
+            .optimize = .debug,
         }),
     });
-    const barrier_step = b.step("check-barrier", "Check that ct.barrier keeps select bitwise");
+    const barrier_step = b.step("check-barrier", "Check that ct.valueBarrier keeps select bitwise");
     for ([_]struct { []const u8, []const u8 }{
         .{ "aarch64", "aarch64-linux-gnu" },
         .{ "x86_64", "x86_64-linux-gnu" },
@@ -134,7 +134,7 @@ pub fn build(b: *std.Build) void {
             .root_module = b.createModule(.{
                 .root_source_file = b.path("src/ct.zig"),
                 .target = memcheck_target,
-                .optimize = .ReleaseSafe,
+                .optimize = .safe,
                 .valgrind = true,
             }),
             .use_llvm = true,
@@ -167,7 +167,7 @@ pub fn build(b: *std.Build) void {
         const bench_mod = b.createModule(.{
             .root_source_file = b.path("src/root.zig"),
             .target = target,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
         });
         const run_bench = testingx.addBench(b, .{
             .module = testingx_dependency.module("testingx"),
@@ -187,14 +187,14 @@ fn addAsmProbe(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.
     const stdx_mod = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
     });
     return b.addObject(.{
         .name = "ct-asm-probe",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/asm_probe.zig"),
+            .root_source_file = b.path("tools/asm_probe.zig"),
             .target = target,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
             .imports = &.{.{ .name = "stdx", .module = stdx_mod }},
         }),
     });

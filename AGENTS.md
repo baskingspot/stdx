@@ -58,6 +58,8 @@ it.
   PascalCase (`BoundedWriter.zig`, `Uuid.zig`), file-as-a-struct for
   stateful types. Subdirectory modules (`fmt/`, `heap/`) re-export
   their surface with prefixed names.
+- Build-only fixtures and checkers live in `tools/`, not `src/`. They
+  are not part of the package and no consumer imports them.
 
 ## Conventions
 

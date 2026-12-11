@@ -41,7 +41,7 @@ test-safe:
 test-fast:
     zig build test -Doptimize=fast --summary all
 
-[doc("Check that ct.barrier keeps select bitwise on aarch64 and x86_64")]
+[doc("Check that ct.valueBarrier keeps select bitwise on aarch64 and x86_64")]
 [group("test")]
 check-barrier:
     zig build check-barrier
@@ -86,8 +86,8 @@ show-fn FN:
 [group("lint")]
 lint:
     ziglint-0-17
-    baskingspot-lint src
-    zig fmt --check src docs/examples build.zig build.zig.zon
+    baskingspot-lint src tools
+    zig fmt --check src tools docs/examples build.zig build.zig.zon
     nix fmt -- --ci
     oxfmt --check README.md AGENTS.md IDEAS.md THIRD_PARTY.md .pi/agents docs/VOICE.md docs/content docs/static .github wrangler.jsonc .oxfmtrc.jsonc docs/config.toml
     actionlint
@@ -97,7 +97,7 @@ lint:
 [doc("Format everything lint checks")]
 [group("lint")]
 fmt:
-    zig fmt src docs/examples build.zig build.zig.zon
+    zig fmt src tools docs/examples build.zig build.zig.zon
     nix fmt
     oxfmt README.md AGENTS.md IDEAS.md THIRD_PARTY.md .pi/agents docs/VOICE.md docs/content docs/static .github wrangler.jsonc .oxfmtrc.jsonc docs/config.toml
     just --fmt

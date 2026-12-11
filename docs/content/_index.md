@@ -882,13 +882,13 @@ Call `ct.classify` on the received bytes and `ct.declassify` on the result befor
 
 `ct.select(mask, a, b)` returns `a` when the mask is all ones and `b` when it is zero. `ct.swap(mask, *a, *b)` exchanges two values. `ct.selectBytes(mask, out, a, b)` selects a whole byte slice.
 
-The compiler recognizes a mask built from a comparison and folds the select into one conditional move. A conditional move is constant time, but the recognition depends on the optimizer. Pass the mask through `ct.barrier` when both expressions are in one function:
+The compiler recognizes a mask built from a comparison and folds the select into one conditional move. A conditional move is constant time, but the recognition depends on the optimizer. Pass the mask through `ct.valueBarrier` when both expressions are in one function:
 
 ```zig
-const chosen = ct.select(ct.barrier(mask), a, b);
+const chosen = ct.select(ct.valueBarrier(mask), a, b);
 ```
 
-`ct.barrier` returns its argument through a register, so the optimizer cannot fold the expression that built it across the call. The cost is the register round trip. On a target without general-purpose registers, or for a value wider than a C long, the value round-trips through memory instead.
+`ct.valueBarrier` returns its argument through a register, so the optimizer cannot fold the expression that built it across the call. A value wider than a machine word is split into words and stays in registers. On a target without general-purpose registers, SPIR-V returns the value unchanged and wasm spills it to memory.
 
 ## Read a small table
 

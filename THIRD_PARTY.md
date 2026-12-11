@@ -15,6 +15,7 @@ reproduced in `LICENSE-ZIG`, per its terms.
 | `src/multi_array.zig` | `std.MultiArrayList`                                                | The `Element` tagged-union representation, the `SortContext` adapter, and the struct-of-arrays design. Storage here is embedded and comptime-shaped rather than heap-allocated. |
 | `src/posix.zig`       | `std.Io.Threaded` (private `address4FromPosix` / `address4ToPosix`) | The `sockaddr_in` ↔ `Ip4Address` conversion: network-endian port, `@bitCast` octets.                                                                                            |
 | `src/stability.zig`   | `std.debug.SafetyLock`, Zig master after 0.16.0                     | Copied, plus a file comment and an `init` constant.                                                                                                                             |
+| `src/ct.zig`          | `std.crypto.timing_safe.valueBarrier`, Zig master after 0.17.1      | The value barrier: the word split, the register asm, and the SPIR-V and stage2_c/msvc carve-outs. Adapted to the always-on policy of `ct`.                                      |
 
 ## UTF-8 shift-DFA
 
