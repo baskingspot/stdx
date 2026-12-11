@@ -205,7 +205,7 @@ pub const Doc = struct {
     /// The value of the last entry for `key`, or null. The scan runs
     /// backwards, so the last assignment to a key wins. This is linear in the
     /// entry count, which for a configuration file is tens of entries.
-    pub fn get(self: Doc, key: []const u8) ?[]const u8 {
+    pub fn get(self: *const Doc, key: []const u8) ?[]const u8 {
         var i = self.entries.len;
         while (i > 0) {
             i -= 1;
@@ -483,7 +483,7 @@ const Parser = struct {
     }
 
     /// Nothing but the CRLF or the terminator is left on this line.
-    fn atEol(self: Parser) bool {
+    fn atEol(self: *const Parser) bool {
         return self.pos >= self.contentEnd();
     }
 
@@ -497,13 +497,13 @@ const Parser = struct {
     }
 
     /// Index of the next `\n`, or the end of the source.
-    fn lineEnd(self: Parser) usize {
+    fn lineEnd(self: *const Parser) usize {
         return mem.findScalarPos(u8, self.source, self.pos, '\n') orelse self.source.len;
     }
 
     /// `lineEnd` less the `\r` of a CRLF terminator. Both ends of a line stop
     /// here, so no caller sees a terminator byte.
-    fn contentEnd(self: Parser) usize {
+    fn contentEnd(self: *const Parser) usize {
         const end = self.lineEnd();
         return if (end > self.pos and self.source[end - 1] == '\r') end - 1 else end;
     }
@@ -678,7 +678,7 @@ fn expandDollar(
         /// The direnv order: the entries already parsed, then the environment,
         /// then the `:-fallback`. It never answers null, because direnv writes
         /// nothing for a name it cannot resolve, and an empty value is a value.
-        fn get(self: Self, name: []const u8) ?[]const u8 {
+        fn get(self: *const Self, name: []const u8) ?[]const u8 {
             const cut = mem.find(u8, name, ":-");
             const key = if (cut) |at| name[0..at] else name;
             const fallback = if (cut) |at| name[at + 2 ..] else null;
@@ -693,12 +693,8 @@ fn expandDollar(
             return fallback orelse "";
         }
     };
-    try shell.expand.write(
-        writer,
-        s,
-        Lookup{ .previous = previous, .environment = environment },
-        Lookup.get,
-    );
+    const lookup: Lookup = .{ .previous = previous, .environment = environment };
+    try shell.expand.write(writer, s, &lookup, Lookup.get);
 }
 
 /// The ruby-dialect scanner. It ports direnv's `pkg/dotenv`, including the
@@ -971,7 +967,7 @@ const Multiline = struct {
         try parser.pushScratchSlice(current.text, current.start, current.number, 1);
     }
 
-    fn closes(self: Multiline, text: []const u8) bool {
+    fn closes(self: *const Multiline, text: []const u8) bool {
         const trimmed = trimRightSpace(text);
         return trimmed.len != 0 and trimmed[trimmed.len - 1] == self.quote;
     }

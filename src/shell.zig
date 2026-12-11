@@ -104,7 +104,7 @@ pub const Word = struct {
     bytes: []const u8,
 
     /// Write the word through `quote`.
-    pub fn format(self: Word, w: *Io.Writer) Io.Writer.Error!void {
+    pub fn format(self: *const Word, w: *Io.Writer) Io.Writer.Error!void {
         return quote(self.dialect, w, self.bytes);
     }
 };
