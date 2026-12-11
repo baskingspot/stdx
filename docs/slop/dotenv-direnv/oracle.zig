@@ -95,7 +95,8 @@ fn runCase(line: []const u8) !void {
         writeError(@errorName(problem));
         return;
     };
-    dotenv.expand(&doc, &expanded, Environment{ .variables = variables[0..count] }) catch |problem| {
+    const environment: Environment = .{ .variables = variables[0..count] };
+    dotenv.expand(&doc, &expanded, &environment) catch |problem| {
         writeError(@errorName(problem));
         return;
     };
