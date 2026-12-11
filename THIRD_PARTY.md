@@ -199,15 +199,15 @@ Upstream: https://github.com/golang/go (`src/os/env.go`, `go1.27.5`).
 License: BSD-3-Clause, Copyright (c) 2009 The Go Authors — terms reproduced
 below.
 
-`src/dotenv.zig`'s `expandDollar` and `shellName` are a near line-for-line
-transcription of Go's `os.Expand` and `getShellName`, quirks included: the
-`len(s) > 2` fast path for a one-byte special name, `""` with 2 for the
-malformed `${}` against `""` with 1 for an unterminated `${`, the branch that
-eats the malformed `${`, and the `j += w; i = j + 1` advance. `isShellSpecial`
-and `isExpandNameByte` are `isShellSpecialVar` and `isAlphaNum`. Zig
-adaptations: a caller-owned writer instead of a `[]byte` append, the
-caller-supplied lookup instead of the `mapping` callback, and direnv's
-`${VAR:-fallback}` and entry-first precedence layered on the same scan.
+`src/expand.zig`'s `write` and `next` are a near line-for-line transcription of
+Go's `os.Expand` and `getShellName`, quirks included: the `len(s) > 2` fast
+path for a one-byte special name, `""` with 3 for the malformed `${}` against
+`""` with 2 for an unterminated `${`, the branch that eats the malformed
+`${`, and the `j += reference.consumed; i = j` advance. `isShellSpecial`
+and `isNameByte` are `isShellSpecialVar` and `isAlphaNum`. Zig adaptations: a
+caller-owned writer instead of a `[]byte` append, the caller-supplied lookup
+instead of the `mapping` callback, and direnv's `${VAR:-fallback}` and
+entry-first precedence layered on the same scan.
 
 Copyright 2009 The Go Authors.
 

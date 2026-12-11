@@ -26,6 +26,7 @@ pub const count_min = @import("count_min.zig");
 pub const cuckoo = @import("cuckoo.zig");
 pub const dotenv = @import("dotenv.zig");
 pub const enums = @import("enums.zig");
+pub const expand = @import("expand.zig");
 pub const fmt = @import("fmt.zig");
 pub const hash = @import("hash.zig");
 pub const heap = @import("heap.zig");
