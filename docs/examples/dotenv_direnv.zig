@@ -6,7 +6,7 @@ const dotenv = @import("stdx").dotenv;
 const Environment = struct {
     home: []const u8,
 
-    pub fn get(self: Environment, name: []const u8) ?[]const u8 {
+    pub fn get(self: *const Environment, name: []const u8) ?[]const u8 {
         if (std.mem.eql(u8, name, "HOME")) return self.home;
         return null;
     }
@@ -28,12 +28,13 @@ test "read the dialect direnv accepts" {
     var scratch: [source.len * 2]u8 = undefined;
     var expanded: [256]u8 = undefined;
 
+    const environment: Environment = .{ .home = "/srv/app" };
     const doc = try dotenv.parseExpanded(
         source,
         &entries,
         &scratch,
         &expanded,
-        Environment{ .home = "/srv/app" },
+        &environment,
         .{ .dialect = .ruby },
     );
 

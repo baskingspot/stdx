@@ -544,7 +544,7 @@ pub fn Mpsc(comptime options: Options) type {
 
             /// A writer over the slot payload. `end` is the length to
             /// commit.
-            pub fn writer(self: Lease) Io.Writer {
+            pub fn writer(self: *const Lease) Io.Writer {
                 return .fixed(&self.slot.payload);
             }
 
@@ -565,7 +565,7 @@ pub fn Mpsc(comptime options: Options) type {
 
             /// The ring position of this lease, for logging and
             /// truncation markers.
-            pub fn index(self: Lease) u64 {
+            pub fn index(self: *const Lease) u64 {
                 return self.pos;
             }
         };
@@ -590,7 +590,7 @@ pub fn Mpsc(comptime options: Options) type {
             /// consumer owns it until this store, so any other value is
             /// a mis-sequenced release (out of order, or a second
             /// release of an already-released slot) — loud in debug.
-            pub fn release(self: Read) void {
+            pub fn release(self: *const Read) void {
                 assert(@as(u32, @truncate(self.slot.stamp.load(.monotonic) >> 32)) == self.lap);
                 self.slot.stamp.store(@as(u64, self.lap +% 1) << 32, .release);
             }

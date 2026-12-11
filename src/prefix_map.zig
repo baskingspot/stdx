@@ -51,12 +51,12 @@ pub fn Map(comptime V: type) type {
         values: []const V,
 
         /// The number of keys in the map.
-        pub fn count(self: Self) usize {
+        pub fn count(self: *const Self) usize {
             return self.values.len;
         }
 
         /// The value for `key`, or null.
-        pub fn get(self: Self, key: []const u8) ?V {
+        pub fn get(self: *const Self, key: []const u8) ?V {
             var node_index: u32 = 0;
             var depth: usize = 0;
             while (true) {
@@ -81,7 +81,7 @@ pub fn Map(comptime V: type) type {
 
         /// The value of the longest stored key that is a prefix of `key`, or
         /// null when no stored key is a prefix.
-        pub fn getLongestPrefix(self: Self, key: []const u8) ?V {
+        pub fn getLongestPrefix(self: *const Self, key: []const u8) ?V {
             var node_index: u32 = 0;
             var depth: usize = 0;
             var best: ?V = null;
@@ -105,7 +105,7 @@ pub fn Map(comptime V: type) type {
         }
 
         /// Whether `key` is one of the stored keys.
-        pub fn has(self: Self, key: []const u8) bool {
+        pub fn has(self: *const Self, key: []const u8) bool {
             return self.get(key) != null;
         }
 
@@ -244,7 +244,7 @@ pub fn Map(comptime V: type) type {
             allocator.free(self.values);
         }
 
-        fn findChild(self: Self, node: Node, byte: u8) ?Child {
+        fn findChild(self: *const Self, node: Node, byte: u8) ?Child {
             const start: usize = node.child_off;
             const len: usize = node.child_len;
             if (len <= 8) {

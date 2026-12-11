@@ -22,6 +22,7 @@ gains `dialect`, `expand` now takes `*Doc`, and `Error` gains `InvalidLine`.
 
 - `dotenv.Entry` gains `quote`, `Doc` gains `dialect`, and `Doc.entries` is `[]Entry`, so `expand` can repoint values at its buffer. `expand` now takes `*Doc` and returns `error.WrongDialect` for a strict document; `parseExpanded` returns `ParseExpandedError`, the union of parse and expansion errors. `parse` with the default `.strict` dialect returns the same values as before.
 - `mem.isShellNameByte` moved to `shell.isNameByte`, the shell-source name class. `mem.findWord` and `mem.tokenizeWords` are unchanged; pass `shell.isNameByte` where the old name was. `shell.expand` keeps its narrower variable-name class private, so a name in source text and a variable name stay distinct.
+- Method receivers larger than a machine word now take `*const Self` when they only read: `prefix_map.Map` lookups, `dotenv.Doc.get`, `shell.Word.format`, and `slot_ring.Mpsc.Lease.writer`/`index` and `Read.release`. Method calls on a variable are source-compatible; a direct call or a call on a temporary needs `&`. The audit and the kept-by-value decisions are in `docs/slop/receivers.md`.
 
 ## [0.8.0] - 2026-12-09
 
