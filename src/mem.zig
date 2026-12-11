@@ -398,6 +398,13 @@ pub fn findWord(
     return null;
 }
 
+/// The byte class the tests pass: the identifier-like bytes of shell source,
+/// `[A-Za-z0-9_.]`. The public rule is `shell.isNameByte`; the copy here keeps
+/// the tests of the generic primitive from depending on a peer module.
+fn testNameByte(byte: u8) bool {
+    return std.ascii.isAlphanumeric(byte) or byte == '_' or byte == '.';
+}
+
 test findWord {
     // An `.envrc` in miniature. `source` appears only inside `source_env`.
     const script =
@@ -410,41 +417,41 @@ test findWord {
     // `std.mem.find` finds one, which is the mistake this function exists
     // to prevent.
     try testing.expect(mem.find(u8, script, "source") != null);
-    try testing.expectEqual(@as(?usize, null), findWord(script, "source", isShellNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord(script, "source", testNameByte));
     try testing.expectEqual(
         @as(?usize, mem.find(u8, script, "source_env").?),
-        findWord(script, "source_env", isShellNameByte),
+        findWord(script, "source_env", testNameByte),
     );
 
     // `.` is a word byte, so `realpath.dirname` is one name and neither half
     // stands alone.
     try testing.expectEqual(
         @as(?usize, mem.find(u8, script, "realpath.dirname").?),
-        findWord(script, "realpath.dirname", isShellNameByte),
+        findWord(script, "realpath.dirname", testNameByte),
     );
-    try testing.expectEqual(@as(?usize, null), findWord(script, "realpath", isShellNameByte));
-    try testing.expectEqual(@as(?usize, null), findWord(script, "dirname", isShellNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord(script, "realpath", testNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord(script, "dirname", testNameByte));
 
     // The class decides, not the function: with `_` outside it, the same text
     // matches `source` at the start of `source_env`.
     try testing.expect(findWord(script, "source", std.ascii.isAlphanumeric) != null);
 
     // Boundaries at the ends of the buffer.
-    try testing.expectEqual(@as(?usize, 0), findWord("source", "source", isShellNameByte));
-    try testing.expectEqual(@as(?usize, 0), findWord("source x", "source", isShellNameByte));
+    try testing.expectEqual(@as(?usize, 0), findWord("source", "source", testNameByte));
+    try testing.expectEqual(@as(?usize, 0), findWord("source x", "source", testNameByte));
 
     // A later match wins when an earlier one is inside a longer name.
     try testing.expectEqual(
         @as(?usize, 13),
-        findWord("source_env x source", "source", isShellNameByte),
+        findWord("source_env x source", "source", testNameByte),
     );
 
     // A suffix of a longer name is not a word.
-    try testing.expectEqual(@as(?usize, null), findWord("source_env", "env", isShellNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord("source_env", "env", testNameByte));
 
     // Nothing to match.
-    try testing.expectEqual(@as(?usize, null), findWord("anything", "", isShellNameByte));
-    try testing.expectEqual(@as(?usize, null), findWord("ab", "abc", isShellNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord("anything", "", testNameByte));
+    try testing.expectEqual(@as(?usize, null), findWord("ab", "abc", testNameByte));
 }
 
 /// A walk over the words of a buffer, where `is_word` decides the bytes that
@@ -492,7 +499,7 @@ pub fn WordIterator(comptime is_word: fn (byte: u8) bool) type {
 }
 
 /// A walk over the words of `buffer`, with `is_word` as in `findWord`:
-/// `tokenizeWords(isShellNameByte, script)` yields the names a shell script
+/// `tokenizeWords(shell.isNameByte, script)` yields the names a shell script
 /// mentions.
 pub fn tokenizeWords(
     comptime is_word: fn (byte: u8) bool,
@@ -504,7 +511,7 @@ pub fn tokenizeWords(
 test tokenizeWords {
     // `$`, braces, and a pipe are boundaries. `source_env` and
     // `realpath.dirname` each come back whole.
-    var words = tokenizeWords(isShellNameByte, "source_env ${x} realpath.dirname | y");
+    var words = tokenizeWords(testNameByte, "source_env ${x} realpath.dirname | y");
     try testing.expectEqualStrings("source_env", words.next().?);
     try testing.expectEqualStrings("x", words.next().?);
     try testing.expectEqualStrings("realpath.dirname", words.next().?);
@@ -512,7 +519,7 @@ test tokenizeWords {
     try testing.expectEqual(@as(?[]const u8, null), words.next());
 
     // peek leaves the walk where it was.
-    var peeked = tokenizeWords(isShellNameByte, "a b");
+    var peeked = tokenizeWords(testNameByte, "a b");
     try testing.expectEqualStrings("a", peeked.peek().?);
     try testing.expectEqualStrings("a", peeked.next().?);
     try testing.expectEqualStrings("b", peeked.peek().?);
@@ -520,33 +527,14 @@ test tokenizeWords {
     try testing.expectEqual(@as(?[]const u8, null), peeked.peek());
 
     // rest starts where the last word ended.
-    var rest = tokenizeWords(isShellNameByte, "alpha.beta gamma");
+    var rest = tokenizeWords(testNameByte, "alpha.beta gamma");
     try testing.expectEqualStrings("alpha.beta", rest.next().?);
     try testing.expectEqualStrings(" gamma", rest.rest());
 
     // Nothing to walk: an empty buffer, and one with no word bytes in it.
-    var empty = tokenizeWords(isShellNameByte, "");
+    var empty = tokenizeWords(testNameByte, "");
     try testing.expectEqual(@as(?[]const u8, null), empty.next());
-    var none = tokenizeWords(isShellNameByte, " $/ ");
+    var none = tokenizeWords(testNameByte, " $/ ");
     try testing.expectEqual(@as(?[]const u8, null), none.next());
     try testing.expectEqualStrings("", none.rest());
-}
-
-/// The shell's name byte class: `[A-Za-z0-9_.]`. A shell name continues
-/// through `_` and `.`, so `source_env` is one name and `realpath.dirname` is
-/// one, and a scan of an `.envrc` for `source` must not count the first.
-///
-/// It is two lines here, next to the primitive it belongs to, so the rule is
-/// written once instead of once per call site.
-pub fn isShellNameByte(byte: u8) bool {
-    return std.ascii.isAlphanumeric(byte) or byte == '_' or byte == '.';
-}
-
-test isShellNameByte {
-    for ([_]u8{ 'a', 'Z', '0', '9', '_', '.' }) |byte| {
-        try testing.expect(isShellNameByte(byte));
-    }
-    for ([_]u8{ ' ', '-', '/', '$', '\n', 0xc3, 0 }) |byte| {
-        try testing.expect(!isShellNameByte(byte));
-    }
 }

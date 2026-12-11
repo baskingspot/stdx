@@ -784,3 +784,10 @@ The research write-up is `docs/slop/shell-quote.md`.
 
 Open: adopt it in zirenv, which is a separate change. PowerShell and tcsh
 stay out until a consumer needs them; each one is a table and a corpus.
+
+Same day, `mem.isShellNameByte` moved to `shell.isNameByte`, because the rule
+is about shell source, not about `mem`. It shipped in 0.8.0 and zirenv imports
+it, so 0.9.0 carries the migration: one imported name. `mem.findWord` and
+`mem.tokenizeWords` stay generic and take the class from the caller.
+`expand`'s private variable-name class is now `isVariableNameByte`; the dot is
+the difference between a name in source text and a variable name.

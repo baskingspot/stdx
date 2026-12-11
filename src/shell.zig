@@ -114,6 +114,17 @@ pub fn word(dialect: Dialect, bytes: []const u8) Word {
     return .{ .dialect = dialect, .bytes = bytes };
 }
 
+/// A byte that continues an identifier-like name in shell source:
+/// `[A-Za-z0-9_.]`. A name runs through `.`, so `realpath.dirname` is one
+/// name, and a scan for `source` does not match inside `source_env`.
+///
+/// Pass it to `mem.findWord` or `mem.tokenizeWords` when the text is shell
+/// source. It is wider than the class `expand` uses for a variable name: a
+/// name in source can contain a dot, a variable name cannot.
+pub fn isNameByte(byte: u8) bool {
+    return std.ascii.isAlphanumeric(byte) or byte == '_' or byte == '.';
+}
+
 /// How one byte is written inside a word.
 const Class = enum {
     /// Stands alone outside any quote.
@@ -482,6 +493,15 @@ test quote {
     try expectQuote(.fish, "\x7f", "''\\X7f''");
     try expectQuote(.fish, "\xc3\xa9", "''\\Xc3''\\Xa9''");
     try expectQuote(.fish, "a\x00b", "'a'\\X00'b'");
+}
+
+test isNameByte {
+    for ([_]u8{ 'a', 'Z', '0', '9', '_', '.' }) |byte| {
+        try testing.expect(isNameByte(byte));
+    }
+    for ([_]u8{ ' ', '-', '/', '$', '\n', 0xc3, 0 }) |byte| {
+        try testing.expect(!isNameByte(byte));
+    }
 }
 
 test "a full writer reports WriteFailed" {

@@ -1271,7 +1271,7 @@ The module also adds vectorized scans. `findScalarLast` walks backwards and `fin
 
 A scan for a name in a script is not a scan for a substring. `source_env` is not a mention of `source`, and `realpath.dirname` is one name rather than two. The bytes that continue a shell name are `[A-Za-z0-9_.]`, which is wider than an alphanumeric run.
 
-`mem.findWord` returns where a whole word starts, or null. `mem.tokenizeWords` walks every word in the buffer. Both take the byte class from the caller, so neither assumes the shell's rule. `mem.isShellNameByte` is that class for shell names, so the rule is written once.
+`mem.findWord` returns where a whole word starts, or null. `mem.tokenizeWords` walks every word in the buffer. Both take the byte class from the caller, so neither assumes the shell's rule. `shell.isNameByte` is that class for shell names, so the rule is written once.
 
 ```zig
 {{ load_data(path="examples/mem_words.zig", format="plain") | trim_end }}

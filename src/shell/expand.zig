@@ -62,7 +62,7 @@ pub fn next(s: []const u8) ?Name {
     }
     if (isShellSpecial(s[0])) return .{ .name = s[0..1], .consumed = 2 };
     var i: usize = 0;
-    while (i < s.len and isNameByte(s[i])) i += 1;
+    while (i < s.len and isVariableNameByte(s[i])) i += 1;
     return .{ .name = s[0..i], .consumed = i + 1 };
 }
 
@@ -126,8 +126,10 @@ fn isShellSpecial(byte: u8) bool {
     };
 }
 
-/// A byte that continues a name: ASCII letters, digits, and underscore.
-fn isNameByte(byte: u8) bool {
+/// A byte that continues an unbraced variable name: ASCII letters, digits,
+/// and underscore. It is narrower than `shell.isNameByte`: a name in source
+/// text also runs through a dot.
+fn isVariableNameByte(byte: u8) bool {
     return byte == '_' or ascii.isAlphanumeric(byte);
 }
 
