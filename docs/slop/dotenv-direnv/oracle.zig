@@ -9,7 +9,6 @@
 //! A dev tool only; not part of the package.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const posix = std.posix;
 const mem = std.mem;
 
@@ -154,18 +153,5 @@ fn hexValue(byte: u8) ?u8 {
 }
 
 fn writeAll(bytes: []const u8) void {
-    var written: usize = 0;
-    while (written < bytes.len) {
-        const rest = bytes[written..];
-        const n: usize = switch (builtin.os.tag) {
-            .linux => std.os.linux.write(1, rest.ptr, rest.len),
-            else => blk: {
-                const rc = std.c.write(1, rest.ptr, rest.len);
-                if (rc < 0) return;
-                break :blk @intCast(rc);
-            },
-        };
-        if (n == 0) return;
-        written += n;
-    }
+    std.Io.File.stdout().writeStreamingAll(std.Options.debug_io, bytes) catch return;
 }
