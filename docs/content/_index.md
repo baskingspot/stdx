@@ -13,6 +13,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Ordered maps](#ordered-maps): `btree` keeps the keys sorted for iteration and range scans, with cache-sized nodes and a stripped prefix at every node.
 - [Strict parsing](#strict-parsing): `fmt.atoi` accepts one grammar for machine-written integers and rejects the rest. `fmt.parseBool` accepts Go's boolean spellings.
 - [Configuration files](#configuration-files): `dotenv.parse` reads a `.env` file against the strict grammar or the `.ruby` dialect direnv accepts, returns borrowed slices, and reports the line that does not fit. `parseExpanded` adds direnv variable expansion through a caller-supplied lookup.
+- [Shell text](#shell-text): `shell.quote` writes one value as one shell word for POSIX `sh`, bash and zsh, or fish, so an `export` line or a `sh -c` command reads back unchanged. `shell.expand` reads the `$name` references a shell would expand.
 - [JSON with comments](#json-with-comments): `jsonc.parseFromSlice` reads a config file with `//` and `/* */` comments and trailing commas, and keeps every byte offset so `std.json` errors point at the right line and column in the source.
 - [String dispatch](#string-dispatch): `enums.Open` and `enums.Closed` turn a byte-string list into an enum for a `switch`. `stringToEnum` matches an existing enum with fixed-length compares.
 - [Prefix matching](#match-a-prefix): `prefix_map.Map` stores byte prefixes in a compressed radix tree and returns the longest match.
@@ -119,7 +120,6 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`cuckoo`](api/#stdx.cuckoo)                                 | Fixed-capacity Cuckoo filters: approximate membership with removal and SIMD bucket probes.                                                                                          |
 | [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser for the strict grammar and the `.ruby` grammar direnv accepts: borrowed slices, expansion as a caller-supplied layer, and the line number when a line does not fit. |
 | [`enums`](api/#stdx.enums)                                   | Switch on a byte string: generate an open or closed enum from a list, or look up an existing enum.                                                                                  |
-| [`expand`](api/#stdx.expand)                                 | Shell-style parameter substitution: `next` finds one `$name` or `${name}` reference without allocating, and `write` substitutes every reference through a caller-supplied lookup.   |
 | [`fmt`](api/#stdx.fmt)                                       | Strict parsing for integers and booleans (`atoi`, `parseBool`), and comptime hex decoding.                                                                                          |
 | [`hash`](api/#stdx.hash)                                     | `RapidHash`: rapidhash V3, plus std-style hash-map contexts. `crc32c`: CRC-32C, one-shot or continued from a stored digest.                                                         |
 | [`heap`](api/#stdx.heap)                                     | `SlabAllocator`, `SizeClassPool`, and the single-threaded `Bump` arena.                                                                                                             |
@@ -138,6 +138,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`priority_queue`](api/#stdx.priority_queue)                 | A priority queue with a fixed capacity.                                                                                                                                             |
 | [`random`](api/#stdx.random)                                 | Secure random bytes without an `Io` value.                                                                                                                                          |
 | [`set`](api/#stdx.set)                                       | A set with set algebra: bounded, or growing through an allocator.                                                                                                                   |
+| [`shell`](api/#stdx.shell)                                   | Shell text in both directions: `quote` writes one word for POSIX `sh`, bash and zsh, or fish, and `expand` substitutes `$name` and `${name}` through a caller-supplied lookup.      |
 | [`slot`](api/#stdx.slot)                                     | A fixed-capacity pool over caller-owned entries, with intrusive links and acquisition-order iteration.                                                                              |
 | [`slot_ring`](api/#stdx.slot_ring)                           | A bounded MPSC ring for log lines: producers never block, and one consumer drains. Linux only.                                                                                      |
 | [`sort`](api/#stdx.sort)                                     | A stable integer radix sort, and selection of the k-th element.                                                                                                                     |
@@ -527,20 +528,12 @@ The strict dialect does not expand a variable. `$VAR` stays four bytes, because 
 
 Set `dialect` to `.ruby` to read the grammar direnv accepts. It adds dotted keys, `:` separators, and the rule that `#` ends an unquoted value. A quoted value runs to the last closing quote that leaves a valid trailer, so a quote in a trailing comment belongs to the value.
 
-`parse` keeps `$VAR` as text. `expand` is the second layer. It takes the document and a caller-supplied environment lookup, and it writes the expanded values into a second buffer. The scan under it is the `expand` module. `next` finds one `$VAR`, `${VAR}`, `$$`, or `$-` reference. `write` substitutes every reference in a string through a lookup. `dotenv` adds the precedence rule on top, so a name already in the entries beats the environment. A strict document returns `error.WrongDialect`, so a strict grammar value cannot be expanded by mistake. An expanded value can be longer than the source, so size that buffer for the values the lookup returns. `parseExpanded` runs both layers in one call.
+`parse` keeps `$VAR` as text. `dotenv.expand` is the second layer. It takes the document and a caller-supplied environment lookup, and it writes the expanded values into a second buffer. The scan under it is `shell.expand`: `next` finds one `$VAR`, `${VAR}`, `$$`, or `$-` reference, and `write` substitutes every reference in a string through a lookup. `dotenv` adds the precedence rule on top, so a name already in the entries beats the environment. A strict document returns `error.WrongDialect`, so a strict grammar value cannot be expanded by mistake. An expanded value can be longer than the source, so size that buffer for the values the lookup returns. `parseExpanded` runs both layers in one call.
 
 A single-quoted value stays literal. An empty environment value takes the `:-fallback` when one is present, as direnv does.
 
 ```zig
 {{ load_data(path="examples/dotenv_direnv.zig", format="plain") | trim_end }}
-```
-
-## Expand a variable reference
-
-`expand` is the reference syntax on its own: the scan behind `$name`, `${name}`, `$$`, and `$-`, with no file format around it. `next` returns one reference, its name and the bytes it spans, and allocates nothing. `write` runs that scan over a string and substitutes each name through a lookup, so the caller decides what a name means. A name the lookup does not know stays as written. `dotenv.expand` passes its entries and the environment as that lookup, so a name in the file takes precedence over the environment.
-
-```zig
-{{ load_data(path="examples/expand_scan.zig", format="plain") | trim_end }}
 ```
 
 ## Report the bad line
@@ -550,6 +543,60 @@ A single-quoted value stays literal. An empty environment value takes the `:-fal
 ```zig
 {{ load_data(path="examples/dotenv_diagnostic.zig", format="plain") | trim_end }}
 ```
+
+# Shell text
+
+A program that emits shell text writes code from bytes it did not choose. An `export` line for `eval`, a command for `sh -c`, and a hook in an rc file end at the same question: is this one word? `shell.quote` answers it for one value, and `shell.expand` reads the references a shell would expand without executing anything.
+
+## Quote a word
+
+`shell.quote(dialect, w, bytes)` writes `bytes` as one word to an `*Io.Writer`. It allocates nothing, and a short value takes a few writer calls. The output is the bytes the shell reads back as the same word.
+
+`Dialect` picks the spelling:
+
+- `.posix` writes single quotes for `sh`, dash, ash, ksh, bash, and zsh. A byte outside the bare set stays inside the quote, and a single quote is written as `'\''`.
+- `.bash` writes `$'...'` for bash and zsh, byte for byte like direnv. Control bytes, DEL, and bytes above ASCII become `\xNN`, so the output is one line of ASCII.
+- `.fish` writes fish's single-quoted form, byte for byte like direnv. Fish has no `$'...'`, so a control byte, DEL, or a byte above ASCII ends the quote and becomes `\Xnn` between two empty quotes.
+
+The dialects do not differ only in decoration:
+
+- The bare sets differ. `.bash` leaves lowercase letters out, so `/nix/store` takes the wrapper. `.fish` quotes every value.
+- A value with a newline is one line in `.bash` and two or more lines in `.posix`.
+- A control byte in `.posix` is the byte itself. The shell stores it, but a terminal that shows the generated text can act on it.
+
+Pick the dialect by the syntax the shell accepts. A zsh shell accepts `.bash`. A dash shell needs `.posix`.
+
+`shell.word(dialect, bytes)` is the same word for a `{f}` format string, so a line with two values stays one `print`:
+
+```zig
+try w.print("export FOO={f};", .{shell.word(.bash, value)});
+```
+
+```zig
+{{ load_data(path="examples/shell_quote.zig", format="plain") | trim_end }}
+```
+
+A shell word cannot carry a NUL byte. `.bash` and `.fish` have a spelling for it, but the shell drops the byte or truncates the value at it. A caller that quotes a value containing NUL does not get the value back.
+
+## Expand a reference
+
+`shell.expand` is the reference syntax on its own: the scan behind `$name`, `${name}`, `$$`, and `$-`, with no shell and no file format around it. `next` returns one reference, its name and the bytes it spans, and allocates nothing. `write` runs that scan over a string and substitutes each name through a lookup, so the caller decides what a name means. A name the lookup does not know stays as written.
+
+`dotenv.expand` passes its entries and the environment as that lookup, so a name in the file takes precedence over the environment. The malformed forms stay as written: a trailing `${` with no closing brace, `${}`, and a `$` before a byte that cannot start a name.
+
+```zig
+{{ load_data(path="examples/expand_scan.zig", format="plain") | trim_end }}
+```
+
+## Fish stores PATH as a list
+
+Fish holds `PATH` as a list, not a colon-separated string. When the generated code sets `PATH` in fish, each component is one word:
+
+```sh
+set -x -g PATH '/a b' '/c';
+```
+
+The split is the caller's. What to split, and whether a variable is a list at all, is policy about the environment, not about quoting. Split the value on `:` and quote each component with `.fish`. A single quoted colon-separated value sets a one-element list, which is not the same environment.
 
 # JSON with comments
 
@@ -1224,7 +1271,7 @@ The module also adds vectorized scans. `findScalarLast` walks backwards and `fin
 
 A scan for a name in a script is not a scan for a substring. `source_env` is not a mention of `source`, and `realpath.dirname` is one name rather than two. The bytes that continue a shell name are `[A-Za-z0-9_.]`, which is wider than an alphanumeric run.
 
-`mem.findWord` returns where a whole word starts, or null. `mem.tokenizeWords` walks every word in the buffer. Both take the byte class from the caller, so neither assumes the shell's rule. `mem.isShellNameByte` is that class for shell names, so the rule is written once.
+`mem.findWord` returns where a whole word starts, or null. `mem.tokenizeWords` walks every word in the buffer. Both take the byte class from the caller, so neither assumes the shell's rule. `shell.isNameByte` is that class for shell names, so the rule is written once.
 
 ```zig
 {{ load_data(path="examples/mem_words.zig", format="plain") | trim_end }}

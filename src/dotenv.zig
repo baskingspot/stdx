@@ -89,7 +89,7 @@ const mem = std.mem;
 const print = std.debug.print;
 const testing = std.testing;
 
-const expand_mod = @import("expand.zig");
+const shell = @import("shell.zig");
 
 /// The UTF-8 byte order mark, accepted at the start of a source and nowhere
 /// else.
@@ -631,13 +631,13 @@ const Expansion = struct {
     scratch: []u8,
     written: usize,
 
-    pub fn push(self: *Expansion, byte: u8) expand_mod.Error!void {
+    pub fn push(self: *Expansion, byte: u8) shell.expand.Error!void {
         if (self.written == self.scratch.len) return error.NoSpaceLeft;
         self.scratch[self.written] = byte;
         self.written += 1;
     }
 
-    pub fn pushSlice(self: *Expansion, bytes: []const u8) expand_mod.Error!void {
+    pub fn pushSlice(self: *Expansion, bytes: []const u8) shell.expand.Error!void {
         if (bytes.len > self.scratch.len - self.written) return error.NoSpaceLeft;
         @memcpy(self.scratch[self.written..][0..bytes.len], bytes);
         self.written += bytes.len;
@@ -651,7 +651,7 @@ fn expandValue(
     previous: []const Entry,
     writer: *Expansion,
     environment: anytype,
-) expand_mod.Error!void {
+) shell.expand.Error!void {
     var rest = value;
     while (mem.find(u8, rest, "\\$")) |at| {
         try expandDollar(rest[0..at], previous, writer, environment);
@@ -668,7 +668,7 @@ fn expandDollar(
     previous: []const Entry,
     writer: *Expansion,
     environment: anytype,
-) expand_mod.Error!void {
+) shell.expand.Error!void {
     const Lookup = struct {
         const Self = @This();
 
@@ -693,7 +693,7 @@ fn expandDollar(
             return fallback orelse "";
         }
     };
-    try expand_mod.write(
+    try shell.expand.write(
         writer,
         s,
         Lookup{ .previous = previous, .environment = environment },

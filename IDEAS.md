@@ -742,3 +742,52 @@ Future follow-ups noted by Matt (2026-12-08):
 - Naming of `.logfmt`: the format is ANSI-colored pretty dev output, not
   plain logfmt. Consider renaming it (for example `.pretty` or `.console`)
   before locking the 1.0 API.
+
+### Settled 2026-12-11: `shell` owns shell text in both directions
+
+Issue #55 asked for shell quoting. The survey found two families: POSIX
+single-quote wrapping (Python `shlex.quote`, Rust `shell-escape`, Rust
+`shlex`, Git's `sq_quote_buf`) and ANSI-C `$'...'` quoting (direnv's
+`BashEscape`, from Haskell's `Text.ShellEscape`). direnv's fish form is a
+third: single quotes, `\Xnn` between two quoted runs for control and
+non-ASCII bytes.
+
+What shipped:
+
+- `shell.quote(dialect, w, bytes)` writes one word to an `Io.Writer` with no
+  allocator. Dialects: `.posix` (Python's safe set, `'\''`), `.bash` (bash and
+  zsh, direnv byte for byte), `.fish` (direnv byte for byte). zirenv can drop
+  its two escape tables and keep its dispatch.
+- `stdx.expand` moved to `stdx.shell.expand`. It is the `$name` and `${name}`
+  scan and substitution, and it is unreleased in 0.9.0, so the move costs no
+  compatibility. `dotenv.expand` still layers entry precedence on it. One
+  module now covers reading a reference and writing a word.
+- NUL has no shell representation and is documented, not handled. Fish `PATH`
+  splitting stays with the caller: the split is environment policy.
+
+Performance work, all measured on Neoverse-V3 in fast mode:
+
+- Run scanning and bulk copy replaced one writer call per byte.
+- A 16-byte vector scan for the copyable run, capped like `json`'s scans
+  (SVE's 32-byte suggestion regresses short inputs).
+- A direct fill of the writer buffer when it holds the worst case
+  (`6 × len + 3`), which removes the per-escape writer calls for the common
+  short value.
+
+Results: a 72-byte `.bash` path is 13 ns against 213 ns for the byte-wise port
+and 431 ns for zirenv's count-allocate-fill path. A 4 KiB value is 345 ns
+against 11.1 µs. The escaped 19-byte value is 23 ns against 47 ns.
+
+Conformance: `docs/slop/shell-quote/` emits 3,394 cases and evaluates them in
+dash, bash, zsh, and fish, at command position and as an assignment. All pass.
+The research write-up is `docs/slop/shell-quote.md`.
+
+Open: adopt it in zirenv, which is a separate change. PowerShell and tcsh
+stay out until a consumer needs them; each one is a table and a corpus.
+
+Same day, `mem.isShellNameByte` moved to `shell.isNameByte`, because the rule
+is about shell source, not about `mem`. It shipped in 0.8.0 and zirenv imports
+it, so 0.9.0 carries the migration: one imported name. `mem.findWord` and
+`mem.tokenizeWords` stay generic and take the class from the caller.
+`expand`'s private variable-name class is now `isVariableNameByte`; the dot is
+the difference between a name in source text and a variable name.

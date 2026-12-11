@@ -1,5 +1,6 @@
 const std = @import("std");
-const expand = @import("stdx").expand;
+
+const expand = @import("stdx").shell.expand;
 
 // A format that carries variable references needs the syntax and nothing
 // else. `next` scans the bytes after a `$` and names one reference.
@@ -67,7 +68,7 @@ const Environment = struct {
 
     variables: []const Variable,
 
-    pub fn get(self: Environment, name: []const u8) ?[]const u8 {
+    pub fn get(self: *const Environment, name: []const u8) ?[]const u8 {
         for (self.variables) |variable| {
             if (std.mem.eql(u8, variable.name, name)) return variable.value;
         }
@@ -86,7 +87,7 @@ test "write through a lookup" {
     try expand.write(
         &buffer,
         "a=$FOO b=${BAR} c=$MISSING d=$$",
-        environment,
+        &environment,
         Environment.get,
     );
 
@@ -104,7 +105,7 @@ test "write through a lookup" {
     var full: Buffer = .{ .bytes = &small, .written = 0 };
     try std.testing.expectError(
         error.NoSpaceLeft,
-        expand.write(&full, "a$FOO", environment, Environment.get),
+        expand.write(&full, "a$FOO", &environment, Environment.get),
     );
     try std.testing.expectEqualStrings("a", full.bytes[0..full.written]);
 }

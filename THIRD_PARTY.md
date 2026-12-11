@@ -17,6 +17,38 @@ reproduced in `LICENSE-ZIG`, per its terms.
 | `src/stability.zig`   | `std.debug.SafetyLock`, Zig master after 0.16.0                     | Copied, plus a file comment and an `init` constant.                                                                                                                             |
 | `src/ct.zig`          | `std.crypto.timing_safe.valueBarrier`, Zig master after 0.17.1      | The value barrier: the word split, the register asm, and the SPIR-V and stage2_c/msvc carve-outs. Adapted to the always-on policy of `ct`.                                      |
 
+## direnv shell escaping
+
+Upstream: <https://github.com/direnv/direnv> (`internal/cmd/shell_bash.go` and
+`shell_fish.go`).
+
+The byte class tables for the `.bash` and `.fish` dialects in `src/shell.zig`
+are direnv's `BashEscape` and `FishEscape` classes, byte for byte, including
+the ACK special case, the geometry of the bare sets, and fish's `\Xnn`
+spelling. The writer-shaped API, the run scan, the vector predicate, and the
+`.posix` class table are this repository's. The tables were checked against
+dash, bash, zsh, and fish by `docs/slop/shell-quote/`.
+
+MIT License, Copyright (c) 2019 zimbatm and contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## UTF-8 shift-DFA
 
 Upstream: <https://orlp.net/blog/utf8-dfa/> (Orson Peters, "UTF-8 DFA").
@@ -200,7 +232,7 @@ Upstream: https://github.com/golang/go (`src/os/env.go`, `go1.27.5`).
 License: BSD-3-Clause, Copyright (c) 2009 The Go Authors — terms reproduced
 below.
 
-`src/expand.zig`'s `write` and `next` are a near line-for-line transcription of
+`src/shell/expand.zig`'s `write` and `next` are a near line-for-line transcription of
 Go's `os.Expand` and `getShellName`, quirks included: the `len(s) > 2` fast
 path for a one-byte special name, `""` with 3 for the malformed `${}` against
 `""` with 2 for an unterminated `${`, the branch that eats the malformed

@@ -67,6 +67,7 @@ pub const prefix_map_routes = @import("prefix_map_routes.zig");
 pub const probabilistic_shared_hash = @import("probabilistic_shared_hash.zig");
 pub const parsing_leading_zeros = @import("parsing_leading_zeros.zig");
 pub const random_token = @import("random_token.zig");
+pub const shell_quote = @import("shell_quote.zig");
 pub const slot_pool = @import("slot_pool.zig");
 // slot_ring is Linux only, so its example is too: elsewhere the module is
 // `void`. The import is lazy, so the file is not analyzed off Linux.

@@ -31,7 +31,7 @@ const Variable = struct {
 const Environment = struct {
     variables: []const Variable,
 
-    pub fn get(self: Environment, name: []const u8) ?[]const u8 {
+    pub fn get(self: *const Environment, name: []const u8) ?[]const u8 {
         for (self.variables) |variable| {
             if (mem.eql(u8, variable.name, name)) return variable.value;
         }
@@ -95,7 +95,8 @@ fn runCase(line: []const u8) !void {
         writeError(@errorName(problem));
         return;
     };
-    dotenv.expand(&doc, &expanded, Environment{ .variables = variables[0..count] }) catch |problem| {
+    const environment: Environment = .{ .variables = variables[0..count] };
+    dotenv.expand(&doc, &expanded, &environment) catch |problem| {
         writeError(@errorName(problem));
         return;
     };

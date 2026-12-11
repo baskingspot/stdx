@@ -8,17 +8,20 @@ All notable changes to stdx are recorded here. The format follows
 This release is 0.9.0. The `dotenv` changes below are source breaks:
 `Entry` gains a required `quote` field, `Doc.entries` becomes `[]Entry`, `Doc`
 gains `dialect`, `expand` now takes `*Doc`, and `Error` gains `InvalidLine`.
+`mem.isShellNameByte` also moved, to `shell.isNameByte`.
 
 ### Added
 
 - `ct`: constant-time operations over secret integers. `eq`, `ne`, `lt`, `isZero`, and `isNonZero` return a mask instead of a `bool`, for integers, arrays, and runtime-length slices. `select`, `swap`, and `selectBytes` move values without a conditional jump, `valueBarrier` stops the backend from folding the select into a conditional move, and `lookup` reads a small table by a secret index. `classify` and `declassify` forward `std.crypto.timing_safe`.
 - `time.Duration.parse` and `parseComptime`: Go's `time.ParseDuration` text (`300ms`, `1.5h`, `2h45m`), integer-only and exact, with `ParseError` naming `InvalidSyntax`, `MissingUnit`, `InvalidUnit`, `Negative`, and `Overflow`. It accepts the full `u64` range and rejects a negative value the type cannot hold.
 - `dotenv.Dialect.ruby`, the `.env` grammar bkeepers/dotenv and direnv accept: dotted keys, `:` separators, `#` ending an unquoted value, greedy quoted values, multiline values, and direnv's double-quote decoding. `dotenv.expand` and `parseExpanded` add `$VAR`, `${VAR}`, and `${VAR:-fallback}` through a caller-supplied environment lookup while `parse` stays allocation-free. Records already parsed take precedence, a single-quoted value is literal, and an empty environment value takes the fallback. `Error.InvalidLine` names a line the ruby grammar rejects.
-- `expand`: shell-style parameter substitution as a module of its own. `next` finds one `$name`, `${name}`, `$$`, or `$-` reference without allocating, and `write` substitutes every reference in a string through a caller-supplied lookup, leaving a name the lookup does not know as written. `dotenv.expand` and `parseExpanded` layer their entry-first precedence on the same scan, with the same values, signatures, and errors.
+- `shell.expand`: shell-style parameter substitution as a module of its own, inside `shell`. `next` finds one `$name`, `${name}`, `$$`, or `$-` reference without allocating, and `write` substitutes every reference in a string through a caller-supplied lookup, leaving a name the lookup does not know as written. `dotenv.expand` and `parseExpanded` layer their entry-first precedence on the same scan, with the same values, signatures, and errors. `expand` was moved here from a top-level module before the release.
+- `shell`: quote a byte string as one shell word. `quote(dialect, w, bytes)` writes to an `Io.Writer` without allocating, and `word` is the same value for a `{f}` format string. `Dialect.posix` is single quotes for `sh`, dash, ash, ksh, bash, and zsh. `Dialect.bash` (bash and zsh) and `Dialect.fish` are byte-identical to direnv's `BashEscape` and `FishEscape`. A conformance oracle evaluates every output in dash, bash, zsh, and fish. `isNameByte` is the shell-source name class for `mem.findWord` and `mem.tokenizeWords`.
 
 ### Changed
 
 - `dotenv.Entry` gains `quote`, `Doc` gains `dialect`, and `Doc.entries` is `[]Entry`, so `expand` can repoint values at its buffer. `expand` now takes `*Doc` and returns `error.WrongDialect` for a strict document; `parseExpanded` returns `ParseExpandedError`, the union of parse and expansion errors. `parse` with the default `.strict` dialect returns the same values as before.
+- `mem.isShellNameByte` moved to `shell.isNameByte`, the shell-source name class. `mem.findWord` and `mem.tokenizeWords` are unchanged; pass `shell.isNameByte` where the old name was. `shell.expand` keeps its narrower variable-name class private, so a name in source text and a variable name stay distinct.
 
 ## [0.8.0] - 2026-12-09
 

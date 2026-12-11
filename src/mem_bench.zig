@@ -7,6 +7,7 @@ const testingx = @import("testingx");
 const std = @import("std");
 const stdx = @import("stdx");
 const memx = stdx.mem;
+const shell = stdx.shell;
 
 const buffer_len = 4096;
 
@@ -73,7 +74,7 @@ pub fn benchmarkFindWord(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         const hidden = b.blackBox(&script);
-        sink +%= memx.findWord(hidden, "source", memx.isShellNameByte).?;
+        sink +%= memx.findWord(hidden, "source", shell.isNameByte).?;
     }
 }
 
@@ -95,7 +96,7 @@ pub fn benchmarkFindWordRejected(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         const hidden = b.blackBox(&script_with_prefixes);
-        sink +%= memx.findWord(hidden, "source", memx.isShellNameByte) orelse 0;
+        sink +%= memx.findWord(hidden, "source", shell.isNameByte) orelse 0;
     }
 }
 
@@ -105,7 +106,7 @@ pub fn benchmarkTokenizeWords(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         const hidden = b.blackBox(&script_with_prefixes);
-        var words = memx.tokenizeWords(memx.isShellNameByte, hidden);
+        var words = memx.tokenizeWords(shell.isNameByte, hidden);
         while (words.next()) |word| sink +%= word.len;
     }
 }
