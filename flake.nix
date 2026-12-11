@@ -56,6 +56,18 @@
             inputsFrom = [ config.devShells."zig-0-17" ];
             packages = [ pkgs.go ];
           };
+
+          # The shells the `shell` conformance oracle evaluates its output in.
+          # Test-only, so they stay out of the default shell.
+          devShells.shell-oracle = pkgs.mkShell {
+            inputsFrom = [ config.devShells."zig-0-17" ];
+            packages = [
+              pkgs.bash
+              pkgs.dash
+              pkgs.fish
+              pkgs.zsh
+            ];
+          };
         };
     };
 }

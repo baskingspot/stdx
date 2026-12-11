@@ -89,7 +89,7 @@ const mem = std.mem;
 const print = std.debug.print;
 const testing = std.testing;
 
-const expand_mod = @import("expand.zig");
+const expand_mod = @import("shell/expand.zig");
 
 /// The UTF-8 byte order mark, accepted at the start of a source and nowhere
 /// else.

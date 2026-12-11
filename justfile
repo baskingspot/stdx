@@ -65,6 +65,11 @@ oracle:
 [group("test")]
 dotenv-oracle:
     nix develop .#oracle --command sh -c 'cd docs/slop/dotenv-direnv && go run .'
+
+[doc("Evaluate shell.quote output in bash, zsh, fish, and dash, in the shell-oracle devShell")]
+[group("test")]
+shell-oracle:
+    nix develop .#shell-oracle --command bash docs/slop/shell-quote/run.sh
 [doc("Emit assembly for the ct probe into zig-out/asm/ (the current target, or -Dtarget)")]
 [group("asm")]
 asm *ARGS:

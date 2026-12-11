@@ -1,5 +1,5 @@
 const std = @import("std");
-const expand = @import("stdx").expand;
+const expand = @import("stdx").shell.expand;
 
 // A format that carries variable references needs the syntax and nothing
 // else. `next` scans the bytes after a `$` and names one reference.

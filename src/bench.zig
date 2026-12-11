@@ -29,6 +29,7 @@ const prefix_map = @import("prefix_map_bench.zig");
 const priority_queue = @import("priority_queue_bench.zig");
 const random = @import("random_bench.zig");
 const set = @import("set_bench.zig");
+const shell = @import("shell_bench.zig");
 const slot = @import("slot_bench.zig");
 const slot_ring = @import("slot_ring_bench.zig");
 const sort = @import("sort_bench.zig");
@@ -65,6 +66,7 @@ pub fn benchmarkMain(b: *testingx.B) !void {
     try b.addMod(priority_queue);
     try b.addMod(random);
     try b.addMod(set);
+    try b.addMod(shell);
     try b.addMod(slot);
     try b.addMod(slot_ring);
     try b.addMod(sort);
