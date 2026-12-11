@@ -71,14 +71,16 @@
 //! file larger than either reports `error.EntriesFull` or
 //! `error.ScratchFull` rather than growing.
 //!
-//! Expansion is a second layer. `expand` repoints values at a caller buffer and
-//! takes the environment as a caller-supplied lookup, so the parser never reads
-//! one itself. Its `Dialect.ruby` rule is `$VAR`, `${VAR}`, and
-//! `${VAR:-fallback}`; the last is direnv's addition to Ruby's own `$VAR` and
-//! `${VAR}`. Names already in the entries take precedence over the environment,
-//! exactly as direnv resolves them. Only a `.ruby` document expands; a strict
-//! document returns `error.WrongDialect` rather than guessing at its
-//! already-decoded escapes. `parseExpanded` composes the two layers.
+//! Expansion is a second layer. `expand` repoints values at a caller buffer
+//! and takes the environment as a caller-supplied lookup, so the parser never
+//! reads one itself. The scan itself is the `expand` module: `next` finds one
+//! `$VAR`, `${VAR}`, `$$`, or `$-` reference and `write` substitutes every
+//! reference in a value through a lookup. This module adds the lookup, which
+//! holds direnv's two rules: a name already in the entries beats the
+//! environment, and `${VAR:-fallback}` is direnv's addition to Ruby's own
+//! `$VAR` and `${VAR}`. Only a `.ruby` document expands; a strict document
+//! returns `error.WrongDialect` rather than guessing at its already-decoded
+//! escapes. `parseExpanded` composes the two layers.
 
 const std = @import("std");
 const ascii = std.ascii;
@@ -86,6 +88,8 @@ const assert = std.debug.assert;
 const mem = std.mem;
 const print = std.debug.print;
 const testing = std.testing;
+
+const expand_mod = @import("expand.zig");
 
 /// The UTF-8 byte order mark, accepted at the start of a source and nowhere
 /// else.
@@ -592,7 +596,9 @@ pub fn expand(doc: *Doc, scratch: []u8, environment: anytype) ExpandError!void {
         const start = writer.written;
         expandValue(entry.value, doc.entries[0..i], &writer, environment) catch |problem| {
             writer.written = start;
-            return problem;
+            return switch (problem) {
+                error.NoSpaceLeft => error.ScratchFull,
+            };
         };
         entry.value = scratch[start..writer.written];
     }
@@ -618,32 +624,34 @@ pub fn parseExpanded(
     return doc;
 }
 
-/// The expansion writer: a caller-owned buffer and the next free byte.
+/// The expansion writer: a caller-owned buffer and the next free byte. It
+/// reports a full buffer as the `expand` module does, and `expand` maps that
+/// to `error.ScratchFull`, which is this module's own name for it.
 const Expansion = struct {
     scratch: []u8,
     written: usize,
 
-    fn push(self: *Expansion, byte: u8) ExpandError!void {
-        if (self.written == self.scratch.len) return error.ScratchFull;
+    pub fn push(self: *Expansion, byte: u8) expand_mod.Error!void {
+        if (self.written == self.scratch.len) return error.NoSpaceLeft;
         self.scratch[self.written] = byte;
         self.written += 1;
     }
 
-    fn pushSlice(self: *Expansion, bytes: []const u8) ExpandError!void {
-        if (bytes.len > self.scratch.len - self.written) return error.ScratchFull;
+    pub fn pushSlice(self: *Expansion, bytes: []const u8) expand_mod.Error!void {
+        if (bytes.len > self.scratch.len - self.written) return error.NoSpaceLeft;
         @memcpy(self.scratch[self.written..][0..bytes.len], bytes);
         self.written += bytes.len;
     }
 };
 
-/// `\$` is a literal dollar sign; every other dollar is expanded by
-/// `expandDollar`.
+/// `\$` is a literal dollar sign; every other dollar is a reference the
+/// `expand` module substitutes.
 fn expandValue(
     value: []const u8,
     previous: []const Entry,
     writer: *Expansion,
     environment: anytype,
-) ExpandError!void {
+) expand_mod.Error!void {
     var rest = value;
     while (mem.find(u8, rest, "\\$")) |at| {
         try expandDollar(rest[0..at], previous, writer, environment);
@@ -653,90 +661,44 @@ fn expandValue(
     try expandDollar(rest, previous, writer, environment);
 }
 
-/// Go's `os.Expand`: `$name`, `${name}`, and the special one-byte names. The
-/// name stops where Go's `isAlphaNum` stops; a malformed `${` is eaten the way
-/// Go eats it.
+/// The scan is `expand`'s; this function owns only the lookup, whose type is
+/// local because the environment is `anytype`.
 fn expandDollar(
     s: []const u8,
     previous: []const Entry,
     writer: *Expansion,
     environment: anytype,
-) ExpandError!void {
-    var i: usize = 0;
-    var j: usize = 0;
-    while (j < s.len) : (j += 1) {
-        if (s[j] != '$' or j + 1 == s.len) continue;
-        try writer.pushSlice(s[i..j]);
-        const shell = shellName(s[j + 1 ..]);
-        if (shell.name.len == 0 and shell.consumed > 0) {
-            // Malformed `${`; Go eats the dollar and the brace.
-        } else if (shell.name.len == 0) {
-            try writer.push('$');
-        } else {
-            try writeLookup(shell.name, previous, writer, environment);
-        }
-        j += shell.consumed;
-        i = j + 1;
-    }
-    try writer.pushSlice(s[i..]);
-}
+) expand_mod.Error!void {
+    const Lookup = struct {
+        const Self = @This();
 
-const ShellName = struct {
-    name: []const u8,
-    consumed: usize,
-};
+        previous: []const Entry,
+        environment: @TypeOf(environment),
 
-fn shellName(s: []const u8) ShellName {
-    assert(s.len != 0);
-    if (s[0] == '{') {
-        if (s.len > 2 and isShellSpecial(s[1]) and s[2] == '}') {
-            return .{ .name = s[1..2], .consumed = 3 };
+        /// The direnv order: the entries already parsed, then the environment,
+        /// then the `:-fallback`. It never answers null, because direnv writes
+        /// nothing for a name it cannot resolve, and an empty value is a value.
+        fn get(self: Self, name: []const u8) ?[]const u8 {
+            const cut = mem.find(u8, name, ":-");
+            const key = if (cut) |at| name[0..at] else name;
+            const fallback = if (cut) |at| name[at + 2 ..] else null;
+            var i = self.previous.len;
+            while (i > 0) {
+                i -= 1;
+                if (mem.eql(u8, self.previous[i].key, key)) return self.previous[i].value;
+            }
+            if (self.environment.get(key)) |value| {
+                if (value.len != 0) return value;
+            }
+            return fallback orelse "";
         }
-        var i: usize = 1;
-        while (i < s.len) : (i += 1) {
-            if (s[i] != '}') continue;
-            if (i == 1) return .{ .name = "", .consumed = 2 };
-            return .{ .name = s[1..i], .consumed = i + 1 };
-        }
-        return .{ .name = "", .consumed = 1 };
-    }
-    if (isShellSpecial(s[0])) return .{ .name = s[0..1], .consumed = 1 };
-    var i: usize = 0;
-    while (i < s.len and isExpandNameByte(s[i])) i += 1;
-    return .{ .name = s[0..i], .consumed = i };
-}
-
-fn isShellSpecial(byte: u8) bool {
-    return switch (byte) {
-        '*', '#', '$', '@', '!', '?', '-', '0'...'9' => true,
-        else => false,
     };
-}
-
-fn isExpandNameByte(byte: u8) bool {
-    return byte == '_' or ascii.isAlphanumeric(byte);
-}
-
-/// The direnv lookup order: the entries already parsed, then the environment,
-/// then the `:-fallback`.
-fn writeLookup(
-    name: []const u8,
-    previous: []const Entry,
-    writer: *Expansion,
-    environment: anytype,
-) ExpandError!void {
-    const cut = mem.find(u8, name, ":-");
-    const key = if (cut) |at| name[0..at] else name;
-    const fallback = if (cut) |at| name[at + 2 ..] else null;
-    var i = previous.len;
-    while (i > 0) {
-        i -= 1;
-        if (mem.eql(u8, previous[i].key, key)) return writer.pushSlice(previous[i].value);
-    }
-    if (environment.get(key)) |value| {
-        if (value.len != 0) return writer.pushSlice(value);
-    }
-    if (fallback) |value| return writer.pushSlice(value);
+    try expand_mod.write(
+        writer,
+        s,
+        Lookup{ .previous = previous, .environment = environment },
+        Lookup.get,
+    );
 }
 
 /// The ruby-dialect scanner. It ports direnv's `pkg/dotenv`, including the
