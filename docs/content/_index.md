@@ -12,7 +12,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Probabilistic data structures](#probabilistic-data-structures): `bloom`, `cuckoo`, `count_min`, and `ultraloglog` answer membership, frequency, and distinct-count questions in fixed memory with bounded error.
 - [Ordered maps](#ordered-maps): `btree` keeps the keys sorted for iteration and range scans, with cache-sized nodes and a stripped prefix at every node.
 - [Strict parsing](#strict-parsing): `fmt.atoi` accepts one grammar for machine-written integers and rejects the rest. `fmt.parseBool` accepts Go's boolean spellings.
-- [Configuration files](#configuration-files): `dotenv.parse` reads a `.env` file against one documented grammar, returns borrowed slices, and reports the line that does not fit.
+- [Configuration files](#configuration-files): `dotenv.parse` reads a `.env` file against the strict grammar or the `.ruby` dialect direnv accepts, returns borrowed slices, and reports the line that does not fit. `parseExpanded` adds direnv variable expansion through a caller-supplied lookup.
 - [JSON with comments](#json-with-comments): `jsonc.parseFromSlice` reads a config file with `//` and `/* */` comments and trailing commas, and keeps every byte offset so `std.json` errors point at the right line and column in the source.
 - [String dispatch](#string-dispatch): `enums.Open` and `enums.Closed` turn a byte-string list into an enum for a `switch`. `stringToEnum` matches an existing enum with fixed-length compares.
 - [Prefix matching](#match-a-prefix): `prefix_map.Map` stores byte prefixes in a compressed radix tree and returns the longest match.
@@ -115,7 +115,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`buffer`](api/#stdx.buffer)                                 | Fixed-capacity buffers. `Array` owns its storage. `Slice` and `Queue` borrow it, and `Queue` consumes from the front.                                                               |
 | [`count_min`](api/#stdx.count_min)                           | Fixed-capacity Count-Min Sketches for approximate frequency counts, with conservative updates, merging, and halving.                                                                |
 | [`cuckoo`](api/#stdx.cuckoo)                                 | Fixed-capacity Cuckoo filters: approximate membership with removal and SIMD bucket probes.                                                                                          |
-| [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser: one grammar, borrowed key and value slices, and the line number when a line does not fit.                                                                          |
+| [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser for the strict grammar and the `.ruby` grammar direnv accepts: borrowed slices, expansion as a caller-supplied layer, and the line number when a line does not fit. |
 | [`enums`](api/#stdx.enums)                                   | Switch on a byte string: generate an open or closed enum from a list, or look up an existing enum.                                                                                  |
 | [`fmt`](api/#stdx.fmt)                                       | Strict parsing for integers and booleans (`atoi`, `parseBool`), and comptime hex decoding.                                                                                          |
 | [`hash`](api/#stdx.hash)                                     | `RapidHash`: rapidhash V3, plus std-style hash-map contexts. `crc32c`: CRC-32C, one-shot or continued from a stored digest.                                                         |
@@ -502,22 +502,34 @@ Three more knobs pick the sign and zero grammar. `.leading_zeros = .reject` refu
 
 # Configuration files
 
-A `.env` file is text that a deploy step writes and a program reads. The format has no specification, and the loaders disagree about whitespace, comments, and quotes. `dotenv` implements one grammar, written out at the top of the module, so a file either parses or reports the line that does not fit. The parse allocates nothing.
+A `.env` file is text that a deploy step writes and a program reads. The format has no specification, and the loaders disagree about whitespace, comments, and quotes. `dotenv` implements two grammars, written out at the top of the module, so a file either parses or reports the line that does not fit. The parse allocates nothing.
 
 ## Parse a dotenv file
 
-`dotenv.parse` takes the source bytes, an array of entries, a scratch buffer for the escape bytes of double-quoted values, and `ParseOptions`. It returns a `Doc` value. On failure it returns one of `Error`.
+`dotenv.parse` takes the source bytes, an array of entries, a scratch buffer for decoded and multiline values, and `ParseOptions`. It returns a `Doc` value. On failure it returns one of `Error`. The default `dialect` is `.strict`.
 
 Set the `diagnostics` field in `ParseOptions` to a `Diagnostics` value to receive the position of a failure. A successful parse does not touch that value, and a caller that wants no position passes `.{}`.
 
-A key, an unquoted value, and a quoted value without escapes are slices of the source. Only an escaped value is copied, into the scratch buffer. A source of `n` bytes never needs more than `n` bytes of scratch.
+A key, an unquoted value, and a quoted value without escapes are slices of the source. Only a decoded or multiline value is copied, into the scratch buffer. The strict dialect needs at most `source.len` bytes of scratch. The ruby dialect can need twice that, because it joins a multiline value before it decodes it.
 
 The entry array bounds the file. A file with more assignments reports `error.EntriesFull`, and a caller that does not know the count allocates the array from an arena and retries.
 
-Nothing expands a variable. `$VAR` stays four bytes, because the environment belongs to the caller.
+The strict dialect does not expand a variable. `$VAR` stays four bytes, because the environment belongs to the caller.
 
 ```zig
 {{ load_data(path="examples/dotenv_load.zig", format="plain") | trim_end }}
+```
+
+## Read a direnv file
+
+Set `dialect` to `.ruby` to read the grammar direnv accepts. It adds dotted keys, `:` separators, and the rule that `#` ends an unquoted value. A quoted value runs to the last closing quote that leaves a valid trailer, so a quote in a trailing comment belongs to the value.
+
+`parse` keeps `$VAR` as text. `expand` is the second layer. It takes the document and a caller-supplied environment lookup, and it writes the expanded values into a second buffer. A strict document returns `error.WrongDialect`, so a strict grammar value cannot be expanded by mistake. An expanded value can be longer than the source, so size that buffer for the values the lookup returns. `parseExpanded` runs both layers in one call.
+
+A single-quoted value stays literal. An empty environment value takes the `:-fallback` when one is present, as direnv does.
+
+```zig
+{{ load_data(path="examples/dotenv_direnv.zig", format="plain") | trim_end }}
 ```
 
 ## Report the bad line

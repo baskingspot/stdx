@@ -159,6 +159,40 @@ adaptations: comptime generation of the per-precision scaling factor and
 register contribution table, unsigned register validation in `fromBytes`, and
 the `Sketch` / `Custom` / `Auto` / `String` layering.
 
+## direnv
+
+Upstream: https://github.com/direnv/direnv (`pkg/dotenv/parse.go`, tag `v2.38.2`).
+License: MIT, Copyright (c) 2019 zimbatm and contributors — terms reproduced below.
+
+`src/dotenv.zig`'s `Dialect.ruby` scanner is a port of direnv's `pkg/dotenv`.
+The `LINE` regexp and its whitespace folding, the `[\w.]+` key and separator
+rules, the greedy quoted values, the multiline collector, and `parseValue`'s
+double-quote decode are direnv's. Zig adaptations: a hand-written matcher
+instead of Go's `regexp`, caller-owned scratch buffers instead of Go strings,
+and expansion as a second layer with a caller-supplied lookup instead of
+`os.Expand` over `os.Getenv`. The ruby tests include fixtures from
+`pkg/dotenv/parse_test.go` at the same tag.
+
+Copyright (c) 2019 zimbatm and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## Design references
 
 These are designs stdx implemented on its own. No code was copied, so no
