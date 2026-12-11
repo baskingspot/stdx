@@ -533,6 +533,14 @@ A single-quoted value stays literal. An empty environment value takes the `:-fal
 {{ load_data(path="examples/dotenv_direnv.zig", format="plain") | trim_end }}
 ```
 
+## Expand a variable reference
+
+`expand` is the reference syntax on its own: the scan behind `$name`, `${name}`, `$$`, and `$-`, with no file format around it. `next` returns one reference, its name and the bytes it spans, and allocates nothing. `write` runs that scan over a string and substitutes each name through a lookup, so the caller decides what a name means. A name the lookup does not know stays as written. `dotenv.expand` passes its entries and the environment as that lookup, so a name in the file takes precedence over the environment.
+
+```zig
+{{ load_data(path="examples/expand_scan.zig", format="plain") | trim_end }}
+```
+
 ## Report the bad line
 
 `Diagnostics` carries the byte offset, the 1-based line, the 1-based column in bytes, and the problem. The offset points into the original bytes, so a CRLF file and a byte order mark do not shift it. `lineText` returns the bytes of that line without the terminator, for a message or a log line.
