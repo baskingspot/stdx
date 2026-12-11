@@ -28,10 +28,17 @@
         }:
         let
           # perf for the benchmark passes: hardware counters on the hot paths.
-          # Linux only; darwin has nothing equivalent.
-          project = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.perf ] ++ [
-            config.packages."ziglint-0-17"
-          ];
+          # valgrind for the ct memcheck lane: classify marks secret bytes
+          # undefined, and memcheck reports a branch on one. Both are Linux
+          # only; darwin has neither.
+          project =
+            lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              pkgs.perf
+              pkgs.valgrind
+            ]
+            ++ [
+              config.packages."ziglint-0-17"
+            ];
         in
         {
           devShells.default = pkgs.mkShell {

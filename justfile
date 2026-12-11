@@ -41,6 +41,16 @@ test-safe:
 test-fast:
     zig build test -Doptimize=fast --summary all
 
+[doc("Check that ct.barrier keeps select bitwise on aarch64 and x86_64")]
+[group("test")]
+check-barrier:
+    zig build check-barrier
+
+[doc("Run the ct suite under Valgrind memcheck (Linux only): a branch on classified bytes, or a load addressed by one, fails the run")]
+[group("test")]
+memcheck:
+    zig build memcheck
+
 [doc("Run the fuzzer with an iteration budget, for example `just fuzz 50M`. Uses the built-in test runner, which testingx does not replace in fuzz mode. Safe mode for the throughput: one run covers more inputs than a debug build in the same wall time")]
 [group("test")]
 fuzz LIMIT="10M":
@@ -55,6 +65,22 @@ oracle:
 [group("test")]
 dotenv-oracle:
     nix develop .#oracle --command sh -c 'cd docs/slop/dotenv-direnv && go run .'
+[doc("Emit assembly for the ct probe into zig-out/asm/ (the current target, or -Dtarget)")]
+[group("asm")]
+asm *ARGS:
+    zig build asm {{ ARGS }}
+    @ls zig-out/asm/
+
+[doc("Emit assembly for the ct probe on every key target")]
+[group("asm")]
+asm-all:
+    zig build asm-all
+    @ls zig-out/asm/
+
+[doc("Show one function from the current-target assembly (e.g. just show-fn ct_barriered)")]
+[group("asm")]
+show-fn FN:
+    @grep -A 40 '{{ FN }}:' zig-out/asm/current.s
 
 [doc("Lint: ziglint, the ast-grep rules, Zig, Nix, Markdown and CSS, the workflows, and justfile formatting")]
 [group("lint")]

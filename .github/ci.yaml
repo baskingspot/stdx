@@ -1,4 +1,4 @@
-# The full gate runs on the default shell, the current stable Zig.
+# The full gate, lint, and docs run on the default shell, Zig 0.17.
 jobs:
   - recipe: ci
   # macOS on aarch64 works for some projects and not others. It runs, shows,
@@ -6,3 +6,8 @@ jobs:
   - recipe: check
     runners: [macos-26]
     blocking: false
+  # The ct suite under Valgrind: classify marks secret bytes undefined, and a
+  # branch on one, or a load addressed by one, fails the run. Its own job
+  # because Valgrind is slow and Linux only, and because a repo that makes no
+  # constant-time claim does not need it.
+  - recipe: memcheck
