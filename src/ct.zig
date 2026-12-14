@@ -184,6 +184,24 @@ pub fn lt(a: anytype, b: Const(@TypeOf(a))) Mask(@TypeOf(a)) {
     return less;
 }
 
+/// All ones when `a` is greater than `b`, zero otherwise.
+///
+/// The comparison is the mirror of `lt`: integers by value, arrays and slices
+/// lexicographically, and a longer equal prefix is greater.
+pub fn gt(a: anytype, b: Const(@TypeOf(a))) Mask(@TypeOf(a)) {
+    return lt(b, a);
+}
+
+/// All ones when `a` is less than or equal to `b`, zero otherwise.
+pub fn le(a: anytype, b: Const(@TypeOf(a))) Mask(@TypeOf(a)) {
+    return ~lt(b, a);
+}
+
+/// All ones when `a` is greater than or equal to `b`, zero otherwise.
+pub fn ge(a: anytype, b: Const(@TypeOf(a))) Mask(@TypeOf(a)) {
+    return ~lt(a, b);
+}
+
 /// All ones when every element of `a` is zero, zero otherwise.
 pub fn isZero(a: anytype) Mask(@TypeOf(a)) {
     const T = @TypeOf(a);
@@ -201,27 +219,80 @@ pub fn isNonZero(a: anytype) Mask(@TypeOf(a)) {
     return ~isZero(a);
 }
 
+/// All ones when `c` is true, zero otherwise.
+///
+/// This widens a `bool` into a mask of `T`: a carry out of an addition, a
+/// borrow, or a predicate that arrived as a `bool`. The bit crosses
+/// `valueBarrier`, so the comparison that built `c` cannot fold into a branch.
+pub fn mask(comptime T: type, c: bool) T {
+    comptime {
+        if (@typeInfo(T) != .int) {
+            @compileError("ct.mask takes an integer type, found " ++ @typeName(T));
+        }
+        if (@bitSizeOf(T) == 0) {
+            @compileError("ct.mask needs a type with at least one bit");
+        }
+    }
+    const bit: usize = if (is_wasm) valueBarrier(@intFromBool(c)) else @intFromBool(c);
+    return valueBarrier(maskFromUsize(T, 0 -% bit));
+}
+
+/// All ones when the top bit of `x` is set, zero otherwise.
+///
+/// A signed `x` answers all ones when it is negative. An unsigned `x` answers
+/// all ones when its most significant bit is set. The arithmetic shift crosses
+/// `valueBarrier`: a raw shift of a secret can lower to a branch on the sign
+/// bit, which is why this is not five characters at the call site.
+pub fn signMask(x: anytype) @TypeOf(x) {
+    const T = @TypeOf(x);
+    comptime {
+        if (@typeInfo(T) != .int) {
+            @compileError("ct.signMask takes an integer, found " ++ @typeName(T));
+        }
+        if (@bitSizeOf(T) == 0) {
+            @compileError("ct.signMask needs a type with at least one bit");
+        }
+    }
+    const bits = @bitSizeOf(T);
+    const S = @Int(.signed, bits);
+    const s: S = @bitCast(x);
+    return valueBarrier(@as(T, @bitCast(s >> (bits - 1))));
+}
+
+/// An integer, or a vector whose element is an integer.
+fn isIntOrVector(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .int => true,
+        .vector => |info| @typeInfo(info.child) == .int,
+        else => false,
+    };
+}
+
 /// Choose `a` when `mask` is all ones and `b` when it is zero.
 ///
-/// The mask and both values have one type. The result is bitwise, not a
-/// conditional move: build the mask, pass it through `valueBarrier` if the
-/// compiler can see how it was built, then select with it.
-pub inline fn select(mask: anytype, a: @TypeOf(mask), b: @TypeOf(mask)) @TypeOf(mask) {
-    const T = @TypeOf(mask);
-    if (comptime @typeInfo(T) != .int) {
-        @compileError("ct.select takes integers, found " ++ @typeName(T));
+/// The mask and both values have one type: an integer, or a vector of integers
+/// for the lanes of a SIMD loop. The result is bitwise, not a conditional
+/// move: build the mask, pass it through `valueBarrier` if the compiler can
+/// see how it was built, then select with it.
+pub inline fn select(m: anytype, a: @TypeOf(m), b: @TypeOf(m)) @TypeOf(m) {
+    const T = @TypeOf(m);
+    if (comptime !isIntOrVector(T)) {
+        @compileError("ct.select takes an integer or a vector of integers, found " ++
+            @typeName(T));
     }
-    return (a & mask) | (b & ~mask);
+    return (a & m) | (b & ~m);
 }
 
 /// Exchange `a` and `b` when `mask` is all ones, and leave them alone when it
-/// is zero.
-pub inline fn swap(mask: anytype, a: *@TypeOf(mask), b: *@TypeOf(mask)) void {
-    const T = @TypeOf(mask);
-    if (comptime @typeInfo(T) != .int) {
-        @compileError("ct.swap takes integers, found " ++ @typeName(T));
+/// is zero. The mask is an integer, or a vector of integers with one mask lane
+/// per value lane.
+pub inline fn swap(m: anytype, a: *@TypeOf(m), b: *@TypeOf(m)) void {
+    const T = @TypeOf(m);
+    if (comptime !isIntOrVector(T)) {
+        @compileError("ct.swap takes an integer or a vector of integers, found " ++
+            @typeName(T));
     }
-    const t = (a.* ^ b.*) & mask;
+    const t = (a.* ^ b.*) & m;
     a.* ^= t;
     b.* ^= t;
 }
@@ -230,12 +301,12 @@ pub inline fn swap(mask: anytype, a: *@TypeOf(mask), b: *@TypeOf(mask)) void {
 ///
 /// The write is bitwise, so any other mask blends the two bytes. `out` has the
 /// same length as both inputs, and may be one of them.
-pub fn selectBytes(mask: u8, out: []u8, a: []const u8, b: []const u8) void {
+pub fn selectBytes(m: u8, out: []u8, a: []const u8, b: []const u8) void {
     assert(out.len == a.len);
     assert(a.len == b.len);
     var i: usize = 0;
     while (i < out.len) : (i += 1) {
-        out[i] = (a[i] & mask) | (b[i] & ~mask);
+        out[i] = (a[i] & m) | (b[i] & ~m);
     }
 }
 
@@ -268,14 +339,14 @@ pub fn lookup(table: anytype, index: usize) Mask(@TypeOf(table)) {
 
 /// Widen a `usize` mask to `T`: truncate when `T` is narrower, sign-extend
 /// when it is wider, so all ones stays all ones and zero stays zero.
-fn maskFromUsize(comptime T: type, mask: usize) T {
+fn maskFromUsize(comptime T: type, m: usize) T {
     const bits = @bitSizeOf(T);
     if (bits <= @bitSizeOf(usize)) {
         const U = @Int(.unsigned, bits);
-        return @bitCast(@as(U, @truncate(mask)));
+        return @bitCast(@as(U, @truncate(m)));
     }
     const Signed = @Int(.signed, bits);
-    const wide: Signed = @as(isize, @bitCast(mask));
+    const wide: Signed = @as(isize, @bitCast(m));
     return @bitCast(wide);
 }
 
@@ -296,11 +367,16 @@ fn maskFromUsize(comptime T: type, mask: usize) T {
 pub fn valueBarrier(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     comptime {
-        if (@typeInfo(T) != .int) {
-            @compileError("ct.valueBarrier takes an integer, found " ++ @typeName(T));
+        if (!isIntOrVector(T)) {
+            @compileError("ct.valueBarrier takes an integer or a vector of integers, found " ++
+                @typeName(T));
         }
     }
     if (@inComptime()) return x;
+    if (comptime @typeInfo(T) == .vector) {
+        const U = @Int(.unsigned, @bitSizeOf(T));
+        return @bitCast(valueBarrier(@as(U, @bitCast(x))));
+    }
 
     const bits = @bitSizeOf(T);
     if (bits == 0) return x;
@@ -352,9 +428,33 @@ pub fn declassify(ptr: anytype) void {
     crypto.timing_safe.declassify(ptr);
 }
 
-fn expectMask(comptime T: type, condition: bool, mask: T) !void {
+/// Return `x` after marking it public.
+///
+/// `declassify` takes a pointer because the Valgrind request works on memory.
+/// This is the same request for a value a rejection boundary wants to return:
+/// the value crosses memory, so the request covers it, and the result is
+/// public. The `!= 0` on a returned mask is still the one branch, and this
+/// call is still the grep point.
+pub fn declassifyValue(x: anytype) @TypeOf(x) {
+    const T = @TypeOf(x);
+    comptime {
+        const info = @typeInfo(T);
+        if (info != .int and info != .bool) {
+            @compileError("ct.declassifyValue takes an integer or a bool, found " ++
+                @typeName(T));
+        }
+    }
+    if (@inComptime()) return x;
+
+    var v = x;
+    declassify(&v);
+    const slot: *volatile T = &v;
+    return slot.*;
+}
+
+fn expectMask(comptime T: type, condition: bool, got: T) !void {
     const expected: T = if (condition) allOnes(T) else 0;
-    try testing.expectEqual(expected, mask);
+    try testing.expectEqual(expected, got);
 }
 
 test eq {
@@ -393,6 +493,34 @@ test isNonZero {
     try expectMask(u32, true, isNonZero(@as(u32, 9)));
 }
 
+test mask {
+    inline for (.{ u1, u2, u8, u16, u32, u64, u128, usize }) |T| {
+        try expectMask(T, true, mask(T, true));
+        try expectMask(T, false, mask(T, false));
+    }
+    inline for (.{ i8, i16, i32, i64, i128, isize }) |T| {
+        try expectMask(T, true, mask(T, true));
+        try expectMask(T, false, mask(T, false));
+    }
+}
+
+test signMask {
+    inline for (.{ u8, u16, u32, u64, u128 }) |T| {
+        const top = @as(T, 1) << (@bitSizeOf(T) - 1);
+        try expectMask(T, true, signMask(top));
+        try expectMask(T, false, signMask(top - 1));
+        try expectMask(T, false, signMask(@as(T, 0)));
+    }
+    inline for (.{ i8, i16, i32, i64, i128 }) |T| {
+        try expectMask(T, true, signMask(@as(T, -1)));
+        try expectMask(T, true, signMask(@as(T, math.minInt(T))));
+        try expectMask(T, false, signMask(@as(T, 0)));
+        try expectMask(T, false, signMask(@as(T, math.maxInt(T))));
+    }
+    try expectMask(u1, true, signMask(@as(u1, 1)));
+    try expectMask(u1, false, signMask(@as(u1, 0)));
+}
+
 test lt {
     inline for (.{ u1, u2, u8, u16, u32, u64, u128, usize }) |T| {
         const values = [_]T{
@@ -414,6 +542,36 @@ test lt {
         for (values) |a| {
             for (values) |b| {
                 try expectMask(T, a < b, lt(a, b));
+            }
+        }
+    }
+}
+
+test "gt, le, and ge" {
+    inline for (.{ u1, u2, u8, u16, u32, u64, u128, usize }) |T| {
+        const values = [_]T{
+            @truncate(0),
+            @truncate(1),
+            @truncate(2),
+            @truncate(math.maxInt(T) / 2),
+            @truncate(math.maxInt(T) - 1),
+            math.maxInt(T),
+        };
+        for (values) |a| {
+            for (values) |b| {
+                try expectMask(T, a > b, gt(a, b));
+                try expectMask(T, a <= b, le(a, b));
+                try expectMask(T, a >= b, ge(a, b));
+            }
+        }
+    }
+    inline for (.{ i8, i16, i32, i64, isize }) |T| {
+        const values = [_]T{ math.minInt(T), -2, -1, 0, 1, 2, math.maxInt(T) };
+        for (values) |a| {
+            for (values) |b| {
+                try expectMask(T, a > b, gt(a, b));
+                try expectMask(T, a <= b, le(a, b));
+                try expectMask(T, a >= b, ge(a, b));
             }
         }
     }
@@ -464,6 +622,31 @@ test "lt over arrays and slices" {
     try expectMask(u8, true, lt(a_slice, b_slice));
 }
 
+test "gt, le, and ge over arrays and slices" {
+    const a = [_]u8{ 1, 2, 3 };
+    const b = [_]u8{ 1, 2, 4 };
+    const c = [_]u8{ 1, 2 };
+    const a_slice: []const u8 = &a;
+    const b_slice: []const u8 = &b;
+    const c_slice: []const u8 = &c;
+
+    try expectMask(u8, false, gt(&a, &b));
+    try expectMask(u8, true, gt(&b, &a));
+    try expectMask(u8, true, gt(a_slice, c_slice));
+    try expectMask(u8, true, gt(b_slice, a_slice));
+
+    try expectMask(u8, true, le(&a, &b));
+    try expectMask(u8, true, le(&a, &a));
+    try expectMask(u8, false, le(&b, &a));
+    try expectMask(u8, true, le(c_slice, a_slice));
+
+    try expectMask(u8, true, ge(&a, &a));
+    try expectMask(u8, true, ge(&b, &a));
+    try expectMask(u8, false, ge(&a, &b));
+    try expectMask(u8, true, ge(a_slice, c_slice));
+    try expectMask(u8, true, ge(b_slice, a_slice));
+}
+
 test "isZero over arrays and slices" {
     const zeroes = [_]u8{ 0, 0, 0 };
     const one = [_]u8{ 0, 1, 0 };
@@ -493,6 +676,28 @@ test swap {
     swap(@as(u32, 0), &a, &b);
     try testing.expectEqual(@as(u32, 0x22222222), a);
     try testing.expectEqual(@as(u32, 0x11111111), b);
+}
+
+test "select and swap over vectors" {
+    const V = @Vector(8, u16);
+    const yes: V = @splat(0x1111);
+    const no: V = @splat(0x2222);
+    const all: V = @splat(allOnes(u16));
+    const none: V = @splat(0);
+    const lanes: V = .{ allOnes(u16), 0, allOnes(u16), 0, allOnes(u16), 0, allOnes(u16), 0 };
+
+    try testing.expect(@reduce(.And, select(all, yes, no) == yes));
+    try testing.expect(@reduce(.And, select(none, yes, no) == no));
+    const picked = select(valueBarrier(lanes), yes, no);
+    const picked_expected: V = .{ 0x1111, 0x2222, 0x1111, 0x2222, 0x1111, 0x2222, 0x1111, 0x2222 };
+    try testing.expect(@reduce(.And, picked == picked_expected));
+
+    var x = yes;
+    var y = no;
+    swap(lanes, &x, &y);
+    const y_expected: V = .{ 0x2222, 0x1111, 0x2222, 0x1111, 0x2222, 0x1111, 0x2222, 0x1111 };
+    try testing.expect(@reduce(.And, x == y_expected));
+    try testing.expect(@reduce(.And, y == picked_expected));
 }
 
 test selectBytes {
@@ -542,14 +747,23 @@ test valueBarrier {
         const value: T = @truncate(0x5a);
         try testing.expectEqual(value, valueBarrier(value));
     }
+    const lanes: @Vector(4, u32) = .{ 1, 2, 3, 4 };
+    try testing.expect(@reduce(.And, valueBarrier(lanes) == lanes));
+}
+
+test declassifyValue {
+    try testing.expectEqual(@as(u32, 7), declassifyValue(@as(u32, 7)));
+    try testing.expectEqual(@as(i64, -7), declassifyValue(@as(i64, -7)));
+    try testing.expect(declassifyValue(true));
+    try testing.expect(!declassifyValue(false));
 }
 
 test "classify and declassify" {
     var secret = [_]u8{ 1, 2, 3, 4 };
     classify(&secret);
-    var mask = eq(secret, [_]u8{ 1, 2, 3, 4 });
-    declassify(&mask);
-    try testing.expectEqual(allOnes(u8), mask);
+    var equal = eq(secret, [_]u8{ 1, 2, 3, 4 });
+    declassify(&equal);
+    try testing.expectEqual(allOnes(u8), equal);
     declassify(&secret);
 }
 
@@ -592,6 +806,11 @@ test "memcheck" {
     var barriered = valueBarrier(equal);
     var selected = select(barriered, @as(u8, 0xaa), @as(u8, 0xbb));
 
+    // The value form of declassify is the rejection boundary: a mask, and a
+    // bool built from one. Both cross memory, so the request covers them.
+    const equal_value = declassifyValue(equal);
+    const equal_bool = declassifyValue(equal != 0);
+
     // Signed and wide comparisons.
     var signed_a: i64 = -7;
     var signed_b: i64 = 9;
@@ -631,6 +850,8 @@ test "memcheck" {
     declassify(&wide_entry);
 
     try testing.expectEqual(allOnes(u8), equal);
+    try testing.expectEqual(allOnes(u8), equal_value);
+    try testing.expect(equal_bool);
     try testing.expectEqual(0, less);
     try testing.expectEqual(@as(u8, 0xbb), picked);
     try testing.expectEqual(0, zero_mask);

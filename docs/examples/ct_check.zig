@@ -11,9 +11,8 @@ test "check a token without a branch" {
 
     ct.classify(&sent);
     const equal = ct.eq(&stored, &sent);
-    var allow = ct.select(equal, @as(u8, 1), @as(u8, 0));
+    const allow = ct.declassifyValue(ct.select(equal, @as(u8, 1), @as(u8, 0)));
     ct.declassify(&sent);
-    ct.declassify(&allow);
 
     try std.testing.expectEqual(@as(u8, 1), allow);
 }

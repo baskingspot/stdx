@@ -26,7 +26,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
-- [Constant-time masks](#constant-time-masks): `ct.eq`, `ct.ne`, `ct.lt`, `ct.isZero`, and `ct.isNonZero` answer a mask instead of a bool, and `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump.
+- [Constant-time masks](#constant-time-masks): comparisons answer a mask instead of a bool, `ct.mask` and `ct.signMask` build one from a bit, and `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
@@ -915,19 +915,21 @@ A comparison on a secret returns a mask, not a `bool`: all ones when the conditi
 
 ## Compare a secret
 
-`ct.eq` and `ct.ne` compare integers, arrays, and slices. `ct.lt` compares integers by value and arrays or slices lexicographically. `ct.isZero` and `ct.isNonZero` test a whole value. The mask has the element type of the operand, so it combines with `&`, `|`, and `~` at no conversion cost.
+`ct.eq` and `ct.ne` compare integers, arrays, and slices. `ct.lt`, `ct.gt`, `ct.le`, and `ct.ge` order them: integers by value, arrays and slices lexicographically. `ct.isZero` and `ct.isNonZero` test a whole value. The mask has the element type of the operand, so it combines with `&`, `|`, and `~` at no conversion cost.
 
 Two slices compare only when their lengths are equal. Length is public, and a mismatch returns zero for `eq` without reading either buffer.
+
+`ct.mask(T, c)` widens a `bool` into a mask of `T`: a carry out of an addition, a borrow, or a comparison that arrived as a `bool`. `ct.signMask(x)` answers the mask for the top bit of `x`. Both cross `valueBarrier`, because a raw sign shift or a comparison result can lower to a branch.
 
 ```zig
 {{ load_data(path="examples/ct_check.zig", format="plain") | trim_end }}
 ```
 
-Call `ct.classify` on the received bytes and `ct.declassify` on the result before the first branch. The two functions forward `std.crypto.timing_safe`. Under Valgrind memcheck, a branch on a classified byte fails the run.
+Call `ct.classify` on the received bytes and `ct.declassify` on the result before the first branch. A value that a rejection boundary returns takes `ct.declassifyValue(x)`, which makes the same request and returns the value. The two pointer forms forward `std.crypto.timing_safe`. Under Valgrind memcheck, a branch on a classified byte fails the run.
 
 ## Keep the select bitwise
 
-`ct.select(mask, a, b)` returns `a` when the mask is all ones and `b` when it is zero. `ct.swap(mask, *a, *b)` exchanges two values. `ct.selectBytes(mask, out, a, b)` selects a whole byte slice.
+`ct.select(mask, a, b)` returns `a` when the mask is all ones and `b` when it is zero. `ct.swap(mask, *a, *b)` exchanges two values. `ct.selectBytes(mask, out, a, b)` selects a whole byte slice. The mask and both values may be vectors of integers, for the lanes of a SIMD loop.
 
 The compiler recognizes a mask built from a comparison and folds the select into one conditional move. A conditional move is constant time, but the recognition depends on the optimizer. Pass the mask through `ct.valueBarrier` when both expressions are in one function:
 
@@ -945,7 +947,7 @@ The loop touches every cache line in the table. Use it for a table that fits in 
 
 ## Know the limits
 
-This module does not defend cache timing, speculation, instructions whose latency depends on an operand value, or division and modulo on secrets. `ct.lookup` is only for a table that fits in one or two cache lines. The type system does not stop a branch on a mask. Every `ct.declassify` call is the review point.
+This module does not defend cache timing, speculation, instructions whose latency depends on an operand value, or division and modulo on secrets. `ct.lookup` is only for a table that fits in one or two cache lines. The type system does not stop a branch on a mask. Every `ct.declassify` or `ct.declassifyValue` call is the review point.
 
 # Timekeeping
 
