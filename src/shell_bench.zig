@@ -5,10 +5,10 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const shellx = stdx.shell;
+const testingx = @import("testingx");
 
 const bare = "ABC_0123-@,./";
 const path = "/nix/store/9f0j4q2m7c3v1b8n6x5z-zig-0.17.1/bin:/usr/local/bin:/usr/bin:/bin";

@@ -3,14 +3,13 @@
 //! is allocation traffic, so the insert pair is the row that matters; the
 //! lookup pair shows the chunked storage costs nothing on the read side.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
 const mem = std.mem;
 
 const stdx = @import("stdx");
 const intern = stdx.intern;
 const swiss = stdx.swiss;
+const testingx = @import("testingx");
 
 const name_count = 2000;
 const name_len = 16;

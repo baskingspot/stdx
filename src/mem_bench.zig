@@ -2,12 +2,12 @@
 //! reverse loop, and the word scans against the plain member scan they
 //! replace.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
+
 const stdx = @import("stdx");
 const memx = stdx.mem;
 const shell = stdx.shell;
+const testingx = @import("testingx");
 
 const buffer_len = 4096;
 

@@ -1,10 +1,9 @@
 //! Cuckoo filter benchmarks: steady-state `contains` and `add`/`remove` churn
 //! on a 100k-key `u16` filter.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const cuckoo = stdx.cuckoo;
+const testingx = @import("testingx");
 
 const Filter = cuckoo.Auto(u64, .fromCapacity(100_000, 0.01));
 const keys = blk: {

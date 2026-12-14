@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const fmtx = @import("stdx").fmt;
 
 // The options are comptime. Each configuration compiles to its own loop.

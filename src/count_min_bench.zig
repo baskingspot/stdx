@@ -1,10 +1,9 @@
 //! Count-Min Sketch benchmarks: `add`, `addConservative`, and `estimate` on a
 //! 4x4096 `u32` sketch.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const count_min = stdx.count_min;
+const testingx = @import("testingx");
 
 const cfg: count_min.Config = .{ .depth = 4, .width = 4096 };
 const keys = blk: {

@@ -1,10 +1,9 @@
 //! The wire module's benchmarks: the forward big-endian write and read paths,
 //! and the LEB128 varint pair.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const wire = stdx.wire;
+const testingx = @import("testingx");
 
 pub fn benchmarkWireWrite(b: *testingx.B) !void {
     var storage: [64]u8 = undefined;

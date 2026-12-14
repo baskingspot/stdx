@@ -16,9 +16,8 @@
 //! safety.
 
 const std = @import("std");
-
-const runtime_safety = std.debug.runtime_safety;
 const assert = std.debug.assert;
+const runtime_safety = std.debug.runtime_safety;
 const math = std.math;
 
 pub const SafetyLock = struct {

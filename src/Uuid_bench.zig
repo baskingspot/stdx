@@ -2,10 +2,10 @@
 
 const std = @import("std");
 const Io = std.Io;
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const Uuid = stdx.Uuid;
+const testingx = @import("testingx");
 
 pub fn benchmarkUuidV4(b: *testingx.B) !void {
     var sink: u8 = 0;

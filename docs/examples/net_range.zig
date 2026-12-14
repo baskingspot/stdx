@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const Ip4 = @import("stdx").net.Ip4;
 
 // Count the addresses from `first` to `last`, inclusive. `next` carries

@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const base32 = @import("stdx").base32;
 
 // A token carries a binary key of a fixed shape. Sixteen lowercase

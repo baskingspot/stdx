@@ -41,10 +41,10 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const testing = std.testing;
-const Allocator = std.mem.Allocator;
-const StringContext = std.hash_map.StringContext;
 const AutoContext = std.hash_map.AutoContext;
+const StringContext = std.hash_map.StringContext;
+const Allocator = std.mem.Allocator;
+const testing = std.testing;
 
 const swiss = @import("../swiss.zig");
 const group_width = swiss.group_width;

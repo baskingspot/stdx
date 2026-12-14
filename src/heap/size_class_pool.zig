@@ -10,8 +10,8 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const testing = std.testing;
 const heap = std.heap;
+const testing = std.testing;
 
 /// A pool of byte blocks over caller-owned storage.
 ///

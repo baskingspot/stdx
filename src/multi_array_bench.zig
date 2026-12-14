@@ -1,9 +1,8 @@
 //! The multi_array module's benchmarks: a sum over one contiguous column.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const multi_array = stdx.multi_array;
+const testingx = @import("testingx");
 
 const Row = struct { a: u32, b: u32 };
 const List = multi_array.Buffer(Row, 1024);

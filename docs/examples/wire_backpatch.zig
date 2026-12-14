@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const wire = @import("stdx").wire;
 
 // A message with a 24-bit body length: reserve the slot, write the body,

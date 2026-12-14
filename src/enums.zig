@@ -39,9 +39,9 @@
 //! fixed-length loads.
 
 const std = @import("std");
-const testing = std.testing;
 const math = std.math;
 const mem = std.mem;
+const testing = std.testing;
 
 /// A non-exhaustive enum generated from `names`, plus the lookup.
 ///

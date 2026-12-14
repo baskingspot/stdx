@@ -22,11 +22,11 @@
 //! comptime fractional width, for log lines and protocol headers.
 
 const std = @import("std");
-const Io = std.Io;
-const posix = std.posix;
-const linux = std.os.linux;
 const c = std.c;
 const assert = std.debug.assert;
+const Io = std.Io;
+const linux = std.os.linux;
+const posix = std.posix;
 const testing = std.testing;
 const time = std.time;
 const builtin = @import("builtin");
@@ -34,13 +34,14 @@ const builtin = @import("builtin");
 pub const CachedClock = @import("time/cached_clock.zig").CachedClock;
 pub const Duration = @import("time/Duration.zig");
 pub const Optional = @import("time/Optional.zig").Optional;
-pub const OptionalDuration = Optional(Duration);
-pub const OptionalTimestamp = Optional(Timestamp);
 pub const RateLimit = @import("time/RateLimit.zig");
-pub const Timestamp = @import("time/Timestamp.zig");
 pub const Rfc3339Error = @import("time/rfc3339.zig").Error;
 pub const Rfc3339Precision = @import("time/rfc3339.zig").Precision;
 pub const writeRfc3339 = @import("time/rfc3339.zig").write;
+pub const Timestamp = @import("time/Timestamp.zig");
+
+pub const OptionalDuration = Optional(Duration);
+pub const OptionalTimestamp = Optional(Timestamp);
 
 comptime {
     switch (builtin.os.tag) {

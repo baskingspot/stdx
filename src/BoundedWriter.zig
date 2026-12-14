@@ -9,12 +9,12 @@
 //! response from a large result set without risking OOM.
 
 const std = @import("std");
+const ArrayList = std.ArrayList;
 const assert = std.debug.assert;
+const Io = std.Io;
 const math = std.math;
 const mem = std.mem;
 const Allocator = mem.Allocator;
-const ArrayList = std.ArrayList;
-const Io = std.Io;
 const testing = std.testing;
 
 const BoundedWriter = @This();

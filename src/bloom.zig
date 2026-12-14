@@ -17,10 +17,10 @@
 //! of its bits.
 
 const std = @import("std");
-const testing = std.testing;
-const math = std.math;
-const StringContext = std.hash_map.StringContext;
 const AutoContext = std.hash_map.AutoContext;
+const StringContext = std.hash_map.StringContext;
+const math = std.math;
+const testing = std.testing;
 
 /// A `Bloom` that hashes keys with `std.hash_map.AutoContext`, like std's
 /// `AutoHashMap`: one context, no type-dependent routing. Slices — including

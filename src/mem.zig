@@ -5,11 +5,11 @@
 //! bytes continue a word belongs to the format and not to the scan.
 
 const std = @import("std");
-const assert = std.debug.assert;
-const testing = std.testing;
-const mem = std.mem;
 const crypto = std.crypto;
+const assert = std.debug.assert;
+const mem = std.mem;
 const simd = std.simd;
+const testing = std.testing;
 
 /// A fixed-size byte array wrapper with explicit initialization and zeroing.
 pub fn Array(comptime len: comptime_int) type {

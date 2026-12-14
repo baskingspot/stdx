@@ -1,10 +1,9 @@
 //! The lru module's benchmarks: hits (which relink) and misses against a
 //! warmed cache, and puts that mix updates and evictions.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const lru = stdx.lru;
+const testingx = @import("testingx");
 
 const Cache = lru.Auto(u32, u32, 1024);
 

@@ -18,8 +18,8 @@
 const std = @import("std");
 const Io = std.Io;
 const io = std.Options.debug_io;
-const testing = std.testing;
 const posix = std.posix;
+const testing = std.testing;
 
 /// One buffered stream over a std file, with the buffer and the file
 /// writer embedded, so an instance owns its whole state.

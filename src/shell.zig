@@ -43,6 +43,11 @@ const std = @import("std");
 const Io = std.Io;
 const testing = std.testing;
 
+/// Shell-style parameter substitution: `next` scans one `$name`, `${name}`,
+/// `$$`, or `$-` reference, and `write` substitutes every reference in a
+/// string through a caller-supplied lookup. The scan is Go's `os.Expand`.
+pub const expand = @import("shell/expand.zig");
+
 /// Vector width for the copy scan, capped at 16 bytes: one native 128-bit
 /// register (NEON / SSE) without SVE or 256-bit split-vector latency on short
 /// words. Null on scalar targets. The scans in `json` use the same cap for
@@ -53,11 +58,6 @@ else
     null;
 
 const Chunk = if (simd_width) |width| @Vector(width, u8) else void;
-
-/// Shell-style parameter substitution: `next` scans one `$name`, `${name}`,
-/// `$$`, or `$-` reference, and `write` substitutes every reference in a
-/// string through a caller-supplied lookup. The scan is Go's `os.Expand`.
-pub const expand = @import("shell/expand.zig");
 
 /// The shell whose syntax `quote` writes.
 pub const Dialect = enum {

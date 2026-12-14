@@ -25,8 +25,9 @@ const std = @import("std");
 const testing = std.testing;
 
 const map = @import("swiss/map.zig");
-pub const Custom = map.Custom;
+
 pub const Auto = map.Auto;
+pub const Custom = map.Custom;
 pub const String = map.String;
 
 /// Top bit set, all others clear: an empty slot. Enables a sign-style

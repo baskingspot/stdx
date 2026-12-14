@@ -9,8 +9,8 @@
 //! A dev tool only; not part of the package.
 
 const std = @import("std");
-const posix = std.posix;
 const mem = std.mem;
+const posix = std.posix;
 
 const dotenv = @import("dotenv");
 

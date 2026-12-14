@@ -20,10 +20,10 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const testing = std.testing;
-const math = std.math;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
+const math = std.math;
+const testing = std.testing;
 
 const bounded_array_hash_map = @import("bounded_array_hash_map.zig");
 const slot = @import("slot.zig");

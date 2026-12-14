@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const buffer = @import("stdx").buffer;
 
 // The capacity is part of the type. The storage lives inside the value.

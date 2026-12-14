@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const static_map = @import("stdx").static_map;
 
 // The table is built at compile time from a literal. It has no runtime

@@ -4,13 +4,12 @@
 //! decides, robin wins. Large (7M in 8M, metadata past cache): probe traffic
 //! decides, swiss wins. The pairing is the IDEAS ledger's story.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const stdx = @import("stdx");
 const swiss = stdx.swiss;
+const testingx = @import("testingx");
 
 // The small workload: 3000 keys, u64 — robin is declared at 3584 capacity
 // and swiss grows to the same 4096 buckets (3584 capacity), so the pairing

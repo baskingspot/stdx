@@ -17,8 +17,8 @@
 const std = @import("std");
 const json = std.json;
 const mem = std.mem;
-const testing = std.testing;
 const Allocator = mem.Allocator;
+const testing = std.testing;
 
 /// The UTF-8 byte order mark, accepted only at offset 0.
 const bom = "\xEF\xBB\xBF";

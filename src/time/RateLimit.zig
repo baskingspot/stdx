@@ -5,10 +5,10 @@
 //! `admit` returns a count, and puts that count in the entry.
 
 const std = @import("std");
+const assert = std.debug.assert;
+const Io = std.Io;
 const math = std.math;
 const testing = std.testing;
-const Io = std.Io;
-const assert = std.debug.assert;
 
 const RateLimit = @This();
 

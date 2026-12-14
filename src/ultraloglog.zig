@@ -21,12 +21,12 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const math = std.math;
-const testing = std.testing;
-const mem = std.mem;
 const Wyhash = std.hash.Wyhash;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
+const math = std.math;
+const mem = std.mem;
+const testing = std.testing;
 
 /// Minimum supported precision (`2^3 = 8` registers).
 pub const min_precision: u5 = 3;

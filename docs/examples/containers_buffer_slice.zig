@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const buffer = @import("stdx").buffer;
 
 // `Slice` has the API of `Array`, but over storage the caller owns. The

@@ -23,10 +23,10 @@
 //! cache lines.
 
 const std = @import("std");
-const assert = std.debug.assert;
 const crypto = std.crypto;
-const mem = std.mem;
+const assert = std.debug.assert;
 const math = std.math;
+const mem = std.mem;
 const testing = std.testing;
 const builtin = @import("builtin");
 

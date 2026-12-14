@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const lru = @import("stdx").lru;
 
 const Cache = lru.String(u32, 2);

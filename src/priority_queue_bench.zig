@@ -1,10 +1,10 @@
 //! The priority_queue module's benchmarks: the heap push and pop path.
 
 const std = @import("std");
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const priority_queue = stdx.priority_queue;
+const testingx = @import("testingx");
 
 fn minOrder(_: void, a: u32, b: u32) std.math.Order {
     return std.math.order(a, b);

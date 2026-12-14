@@ -16,10 +16,10 @@
 //! `init`, and values are copied into the value array.
 
 const std = @import("std");
-const mem = std.mem;
-const testing = std.testing;
 const math = std.math;
+const mem = std.mem;
 const Allocator = mem.Allocator;
+const testing = std.testing;
 
 pub fn Map(comptime V: type) type {
     return struct {

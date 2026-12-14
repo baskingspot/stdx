@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const cuckoo = @import("stdx").cuckoo;
 
 // Sized at compile time for 10,000 keys at a false-positive rate at or below 1%.

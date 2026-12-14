@@ -15,9 +15,8 @@
 const std = @import("std");
 const testing = std.testing;
 
-pub const RapidHash = @import("hash/rapidhash.zig");
-
 pub const crc32c = @import("hash/crc32c.zig");
+pub const RapidHash = @import("hash/rapidhash.zig");
 
 test {
     testing.refAllDecls(@This());

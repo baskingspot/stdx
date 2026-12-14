@@ -1,10 +1,9 @@
 //! The bloom module's benchmarks: steady-state `add` and `contains`
 //! cost at a 1M-key filter.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const bloom = stdx.bloom;
+const testingx = @import("testingx");
 
 const bloom_capacity = 1_000_000;
 const bloom_keys = blk: {

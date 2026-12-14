@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+
 const timex = @import("stdx").time;
 
 // A deadline reads the clock directly. A cached sample can lag by

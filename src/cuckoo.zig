@@ -22,12 +22,12 @@
 //! `std.hash_map` split and delegate every bucket operation to `Filter`.
 
 const std = @import("std");
-const math = std.math;
-const testing = std.testing;
-const mem = std.mem;
 const Wyhash = std.hash.Wyhash;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
+const math = std.math;
+const mem = std.mem;
+const testing = std.testing;
 
 /// Errors returned when inserting into a Cuckoo filter.
 pub const Error = error{

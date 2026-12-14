@@ -3,13 +3,12 @@
 //! 16 KiB buffer, and CRC-32C over a 64 KiB buffer, where the number that
 //! matters is bytes per second.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
 
 const stdx = @import("stdx");
-const RapidHash = stdx.hash.RapidHash;
 const crc32c = stdx.hash.crc32c;
+const RapidHash = stdx.hash.RapidHash;
+const testingx = @import("testingx");
 
 // The small-key workload cycles 4/8/16-byte slices of a fixed 4096-key
 // table, the large one hashes a single 16 KiB buffer. Each implementation

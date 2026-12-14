@@ -1,9 +1,8 @@
 //! The static_map module's benchmarks: a lookup in a comptime table.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const static_map = stdx.static_map;
+const testingx = @import("testingx");
 
 const Table = static_map.Auto(u8, u16, .{
     .{ 0, 0 },   .{ 1, 1 },   .{ 2, 2 },   .{ 3, 3 },

@@ -16,8 +16,8 @@ const std = @import("std");
 const ascii = std.ascii;
 const Io = std.Io;
 const math = std.math;
-const time = std.time;
 const testing = std.testing;
+const time = std.time;
 
 const Duration = @This();
 

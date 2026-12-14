@@ -11,9 +11,9 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const testing = std.testing;
-const StringContext = std.hash_map.StringContext;
 const AutoContext = std.hash_map.AutoContext;
+const StringContext = std.hash_map.StringContext;
+const testing = std.testing;
 
 /// A `Bounded` that hashes keys with `std.hash_map.AutoContext`, like std's
 /// `AutoHashMap`: one context, no type-dependent routing. Slices — including

@@ -1,6 +1,6 @@
 const std = @import("std");
-const set = @import("stdx").set;
 
+const set = @import("stdx").set;
 // The key count is known only at runtime, so the set grows instead of
 // declaring a capacity. Every call that can allocate takes the allocator.
 const Names = set.Growing.String;

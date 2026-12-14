@@ -28,15 +28,16 @@
 //!   pages and touches only what a caller reads.
 
 const std = @import("std");
-const linux = std.os.linux;
+const pageSize = std.heap.pageSize;
 const mem = std.mem;
 const Allocator = mem.Allocator;
+const linux = std.os.linux;
 const testing = std.testing;
-const pageSize = std.heap.pageSize;
+const builtin = @import("builtin");
+
 /// The intentional `std.heap.page_allocator`. See the module doc for the
 /// contracts that make an allocation through this alias deliberate.
 pub const allocator: Allocator = std.heap.page_allocator;
-const builtin = @import("builtin");
 
 comptime {
     switch (builtin.os.tag) {

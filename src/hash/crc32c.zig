@@ -31,9 +31,9 @@
 //! `-Dcpu=...` decides.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const mem = std.mem;
 const testing = std.testing;
+const builtin = @import("builtin");
 
 /// Castagnoli's polynomial, reflected: the form a right-shifting CRC needs.
 /// IEEE 802.3's reflected polynomial, for contrast, is 0xEDB88320.

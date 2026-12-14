@@ -8,14 +8,14 @@
 //! Both return a value the sink consumes, so neither can be folded away.
 
 const std = @import("std");
-const Io = std.Io;
 const ascii = std.ascii;
+const Io = std.Io;
 const mem = std.mem;
 const time = std.time;
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const timex = stdx.time;
+const testingx = @import("testingx");
 
 pub fn benchmarkWriteRfc3339Millis(b: *testingx.B) !void {
     var buffer: [40]u8 = undefined;

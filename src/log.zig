@@ -30,17 +30,17 @@
 //! Linux only, because the transport is.
 
 const std = @import("std");
+const atomic = std.atomic;
 const assert = std.debug.assert;
 const Io = std.Io;
-const testing = std.testing;
-const atomic = std.atomic;
-const linux = std.os.linux;
+const json = std.json;
 const math = std.math;
 const mem = std.mem;
-const json = std.json;
-const time = std.time;
-const Thread = std.Thread;
 const Allocator = mem.Allocator;
+const linux = std.os.linux;
+const testing = std.testing;
+const Thread = std.Thread;
+const time = std.time;
 const builtin = @import("builtin");
 
 const jsonx = @import("json.zig");
@@ -1385,7 +1385,7 @@ test "formatLine renders one line without the ring" {
 
     var line_buf: [128]u8 = undefined;
     const line = logger.formatLine(.warn, "closing", .{ .reason = "deadline" }, &line_buf);
-    try testing.expect(mem.endsWith(u8, line, "\n"));
+    try testing.expectStringEndsWith(line, "\n");
     try testing.expect(mem.find(u8, line, "closing") != null);
     try testing.expect(mem.find(u8, line, "\"reason\":\"deadline\"") != null);
     // The entry never entered the ring.
@@ -1482,7 +1482,7 @@ test "the std.log hook truncates a long message and marks it" {
     // The failed format keeps the head of the message, and the marker
     // says the line was cut.
     try testing.expect(mem.find(u8, out, "\"message\":\"yyy") != null);
-    try testing.expect(mem.endsWith(u8, out, "...\"}\n"));
+    try testing.expectStringEndsWith(out, "...\"}\n");
     try testing.expect(out.len < 800);
 }
 
@@ -1723,7 +1723,7 @@ test "direct JSON serializer handles primitives, errors, arrays, and escaped key
     try testing.expectEqualStrings("ConnectionResetByPeer", obj.get("err").?.string);
     try testing.expectEqualStrings("hit", obj.get("tag").?.string);
     try testing.expectEqualStrings("ab\u{FFFD}c", obj.get("arr").?.string);
-    try testing.expect(mem.startsWith(u8, obj.get("ptr").?.string, "0x"));
+    try testing.expectStringStartsWith(obj.get("ptr").?.string, "0x");
     try testing.expectEqual(@as(f64, 1.5), obj.get("ratio").?.float);
     try testing.expectEqualStrings("v", obj.get("k\"1").?.string);
 }

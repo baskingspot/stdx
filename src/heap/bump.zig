@@ -16,8 +16,8 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const mem = std.mem;
 const math = std.math;
+const mem = std.mem;
 const Alignment = mem.Alignment;
 const Allocator = mem.Allocator;
 const testing = std.testing;

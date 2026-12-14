@@ -1,9 +1,8 @@
 //! The base32 module's benchmarks: encode and decode of a 10-byte key.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const base32 = stdx.base32;
+const testingx = @import("testingx");
 
 pub fn benchmarkBase32Encode(b: *testingx.B) !void {
     var key: [10]u8 = undefined;

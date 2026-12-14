@@ -1,6 +1,6 @@
 const std = @import("std");
-const stdx = @import("stdx");
 
+const stdx = @import("stdx");
 const memx = stdx.mem;
 // The byte class that makes `source_env` and `realpath.dirname` single names.
 const name_byte = stdx.shell.isNameByte;

@@ -20,8 +20,8 @@
 
 const std = @import("std");
 const math = std.math;
-const testing = std.testing;
 const mem = std.mem;
+const testing = std.testing;
 
 /// The error set for the given overflow mode. `.checked` adds `Overflow`;
 /// `.unchecked` cannot return it.

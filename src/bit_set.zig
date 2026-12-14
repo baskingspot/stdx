@@ -3,9 +3,9 @@
 //! it. A reset costs the words a request touched, not the whole capacity.
 
 const std = @import("std");
+const Array = std.bit_set.Array;
 const assert = std.debug.assert;
 const testing = std.testing;
-const Array = std.bit_set.Array;
 
 const word_bits = @bitSizeOf(usize);
 const Word = std.bit_set.Integer(word_bits);

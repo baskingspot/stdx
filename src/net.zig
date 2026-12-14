@@ -7,19 +7,20 @@
 //! `posix`.
 
 const std = @import("std");
-const mem = std.mem;
-const testing = std.testing;
+const print = std.debug.print;
 const Io = std.Io;
 const net = Io.net;
 const math = std.math;
-const print = std.debug.print;
-pub const Ip4Address = net.Ip4Address;
-pub const Ip6Address = net.Ip6Address;
-pub const IpAddress = net.IpAddress;
+const mem = std.mem;
 const posix = std.posix;
+const testing = std.testing;
 
 const fmt = @import("fmt.zig");
 const ip4_parse = @import("net/ip4.zig");
+
+pub const Ip4Address = net.Ip4Address;
+pub const Ip6Address = net.Ip6Address;
+pub const IpAddress = net.IpAddress;
 
 pub const Ip4 = struct {
     bytes: [4]u8,
@@ -726,7 +727,7 @@ test Ip4Endpoint {
     try testing.expectEqual(@as(usize, 6), @sizeOf(Ip4Endpoint));
     try testing.expectEqual(@as(usize, 2), @alignOf(Ip4Endpoint));
 
-    const loopback = Ip4Endpoint.init(.{ 127, 0, 0, 1 }, 5432);
+    const loopback: Ip4Endpoint = .init(.{ 127, 0, 0, 1 }, 5432);
     try testing.expectEqual(@as(u16, 5432), loopback.port);
 
     const parsed = try Ip4Endpoint.parse("10.1.2.3", 6666);

@@ -5,10 +5,17 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
+// log is Linux only, because its transport (`slot_ring`) is.
+const log_singleton_example = @import("log_singleton.zig");
+const log_structured_example = @import("log_structured.zig");
+// slot_ring is Linux only, so its example is too: elsewhere the module is
+// `void`. The import is lazy, so the file is not analyzed off Linux.
+const slot_ring_logging_example = @import("slot_ring_logging.zig");
+
 pub const base32_token = @import("base32_token.zig");
 pub const base64_codec = @import("base64_codec.zig");
-pub const btree_ordered_map = @import("btree_ordered_map.zig");
 pub const bounded_writer_response = @import("bounded_writer_response.zig");
+pub const btree_ordered_map = @import("btree_ordered_map.zig");
 pub const containers_bit_set_scratch = @import("containers_bit_set_scratch.zig");
 pub const containers_bloom = @import("containers_bloom.zig");
 pub const containers_bounded_map = @import("containers_bounded_map.zig");
@@ -39,17 +46,6 @@ pub const intern_pool = @import("intern_pool.zig");
 pub const json_string = @import("json_string.zig");
 pub const jsonc_config = @import("jsonc_config.zig");
 pub const jsonc_diagnostics = @import("jsonc_diagnostics.zig");
-// log is Linux only, because its transport (`slot_ring`) is.
-const log_singleton_example = @import("log_singleton.zig");
-const log_structured_example = @import("log_structured.zig");
-pub const log_singleton = if (builtin.os.tag == .linux)
-    log_singleton_example
-else
-    struct {};
-pub const log_structured = if (builtin.os.tag == .linux)
-    log_structured_example
-else
-    struct {};
 pub const lru_cache = @import("lru_cache.zig");
 pub const mem_secret = @import("mem_secret.zig");
 pub const mem_words = @import("mem_words.zig");
@@ -63,19 +59,12 @@ pub const net_std_types = @import("net_std_types.zig");
 pub const once_lazy = @import("once_lazy.zig");
 pub const parsing_atoi = @import("parsing_atoi.zig");
 pub const parsing_bool = @import("parsing_bool.zig");
+pub const parsing_leading_zeros = @import("parsing_leading_zeros.zig");
 pub const prefix_map_routes = @import("prefix_map_routes.zig");
 pub const probabilistic_shared_hash = @import("probabilistic_shared_hash.zig");
-pub const parsing_leading_zeros = @import("parsing_leading_zeros.zig");
 pub const random_token = @import("random_token.zig");
 pub const shell_quote = @import("shell_quote.zig");
 pub const slot_pool = @import("slot_pool.zig");
-// slot_ring is Linux only, so its example is too: elsewhere the module is
-// `void`. The import is lazy, so the file is not analyzed off Linux.
-const slot_ring_logging_example = @import("slot_ring_logging.zig");
-pub const slot_ring_logging = if (builtin.os.tag == .linux)
-    slot_ring_logging_example
-else
-    struct {};
 pub const sort_radix = @import("sort_radix.zig");
 pub const stdio_stream = @import("stdio_stream.zig");
 pub const time_cached_clock = @import("time_cached_clock.zig");
@@ -91,6 +80,19 @@ pub const utf8_validate = @import("utf8_validate.zig");
 pub const uuid_roundtrip = @import("uuid_roundtrip.zig");
 pub const wire_backpatch = @import("wire_backpatch.zig");
 pub const wire_varint = @import("wire_varint.zig");
+
+pub const log_singleton = if (builtin.os.tag == .linux)
+    log_singleton_example
+else
+    struct {};
+pub const log_structured = if (builtin.os.tag == .linux)
+    log_structured_example
+else
+    struct {};
+pub const slot_ring_logging = if (builtin.os.tag == .linux)
+    slot_ring_logging_example
+else
+    struct {};
 
 test {
     std.testing.refAllDecls(@This());

@@ -2,10 +2,10 @@
 //! sort on 1M integers, and select against sorting the whole slice.
 
 const std = @import("std");
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const sort = stdx.sort;
+const testingx = @import("testingx");
 
 const n = 1_048_576;
 

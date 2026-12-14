@@ -73,11 +73,8 @@ const std = @import("std");
 const testing = std.testing;
 
 const map = @import("btree/map.zig");
-pub const Config = map.Config;
-pub const compareBytes = map.compareBytes;
-pub const Custom = map.Custom;
+
 pub const Auto = map.Auto;
-pub const String = map.String;
 /// A `Context` for integer keys: numeric order, plus inline keys made of the
 /// key's own big-endian bytes. Only integer types pass the compile-time
 /// check: a float has no total order (`NaN`), and nothing else has a
@@ -94,6 +91,10 @@ pub const AutoContext = map.AutoContext;
 /// that carries more than its bytes, and delegate `compare`, `inlineKey`,
 /// `compareFrom`, and `inline_width` to it.
 pub const BytesContext = map.BytesContext;
+pub const compareBytes = map.compareBytes;
+pub const Config = map.Config;
+pub const Custom = map.Custom;
+pub const String = map.String;
 
 test {
     testing.refAllDecls(@This());

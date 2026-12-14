@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const intern = @import("stdx").intern;
 
 // One pool per run. Ids are dense and stay valid until `deinit`.

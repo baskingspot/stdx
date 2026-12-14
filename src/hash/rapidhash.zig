@@ -20,8 +20,9 @@
 //! convenience is provided.
 
 const std = @import("std");
-const testing = std.testing;
 const mem = std.mem;
+const testing = std.testing;
+
 const rapidhash = @This();
 
 /// The V3 secret schedule, upstream's values verbatim. `secret[7]` feeds

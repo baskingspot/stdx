@@ -2,10 +2,9 @@
 //! with the interesting costs. The bounded form stores what
 //! `bounded_array_hash_map.Auto` stores, and its rows are that module's.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const set = stdx.set;
+const testingx = @import("testingx");
 
 /// 3000 keys, the same workload the map suite probes at small size, so the
 /// two files stay comparable.

@@ -19,9 +19,9 @@
 //! `deinit`.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 const assert = std.debug.assert;
 const mem = std.mem;
+const Allocator = std.mem.Allocator;
 const testing = std.testing;
 
 const swiss = @import("swiss.zig");

@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const base64 = @import("stdx").base64;
 
 // Encode takes the codec as a comptime value, so the alphabet lookup the

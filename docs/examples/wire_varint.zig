@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const wire = @import("stdx").wire;
 
 // A varint carries its own length, so neither call needs a width and neither

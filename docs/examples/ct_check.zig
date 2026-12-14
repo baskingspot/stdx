@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const ct = @import("stdx").ct;
 
 // A token check returns a mask, not a bool. The bytes from the wire are

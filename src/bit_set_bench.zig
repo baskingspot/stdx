@@ -4,10 +4,9 @@
 //! the last word of a warm set. The reuse rows model a request that clears
 //! the set, touches a batch of offsets, and checks each one.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const bit_set = stdx.bit_set;
+const testingx = @import("testingx");
 
 /// One request's worth of offsets, spread across the capacity. The arrays are
 /// rotated per iteration so the compiler cannot fold the whole batch.

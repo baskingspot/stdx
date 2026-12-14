@@ -20,8 +20,8 @@
 //! `unite` and `subtract`, and call the other three on the smaller set.
 
 const std = @import("std");
-const testing = std.testing;
 const Allocator = std.mem.Allocator;
+const testing = std.testing;
 
 const map_mod = @import("bounded_array_hash_map.zig");
 

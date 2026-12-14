@@ -20,11 +20,11 @@
 //! timer, including its own.
 
 const std = @import("std");
-const testing = std.testing;
+const assert = std.debug.assert;
 const Io = std.Io;
 const Order = std.math.Order;
+const testing = std.testing;
 const Treap = std.Treap;
-const assert = std.debug.assert;
 
 /// The tree key: deadline first, a monotone sequence second so equal
 /// deadlines do not collide — the treap is a set — and ties fire in

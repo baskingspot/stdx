@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+
 const shell = @import("shell");
 
 /// Cases longer than this are not generated.

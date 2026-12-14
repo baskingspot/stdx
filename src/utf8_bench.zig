@@ -2,11 +2,11 @@
 //! where every byte costs a transition, and a validator fed in pieces,
 //! against `std.unicode.utf8ValidateSlice`.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
+
 const stdx = @import("stdx");
 const utf8 = stdx.utf8;
+const testingx = @import("testingx");
 
 const len = 1 << 16;
 

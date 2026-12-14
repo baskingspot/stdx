@@ -2,11 +2,11 @@
 //! codec they replace, at a size that exercises the block loops and at a
 //! size where the tail dominates.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
+
 const stdx = @import("stdx");
 const base64 = stdx.base64;
+const testingx = @import("testingx");
 
 const large_len = 1 << 16;
 const small_len = 64;

@@ -6,11 +6,11 @@
 //! and `rebase` compacts.
 
 const std = @import("std");
+const crypto = std.crypto;
 const assert = std.debug.assert;
 const mem = std.mem;
-const testing = std.testing;
 const Alignment = mem.Alignment;
-const crypto = std.crypto;
+const testing = std.testing;
 
 /// Fixed-capacity buffer backed by an array.
 ///

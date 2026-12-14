@@ -14,8 +14,8 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const meta = std.meta;
 const mem = std.mem;
+const meta = std.meta;
 const testing = std.testing;
 
 /// The element type whose fields back the per-field arrays: `T` itself for

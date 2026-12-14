@@ -12,8 +12,8 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const mem = std.mem;
 const math = std.math;
+const mem = std.mem;
 const testing = std.testing;
 
 pub const RadixError = error{NoSpaceLeft};

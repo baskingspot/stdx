@@ -12,8 +12,8 @@
 //! still a UUID.
 
 const std = @import("std");
-const Io = std.Io;
 const fmt = std.fmt;
+const Io = std.Io;
 const mem = std.mem;
 const testing = std.testing;
 

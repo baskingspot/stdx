@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+
 const jsonx = @import("stdx").json;
 
 test "encode JSON strings in one pass with UTF-8 replacement and caps" {

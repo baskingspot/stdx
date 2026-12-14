@@ -41,11 +41,11 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const testing = std.testing;
 const Io = std.Io;
 const mem = std.mem;
-const writeInt = mem.writeInt;
 const readInt = mem.readInt;
+const writeInt = mem.writeInt;
+const testing = std.testing;
 
 /// The error set of `Reader.readLeb128`.
 pub const Leb128Error = error{

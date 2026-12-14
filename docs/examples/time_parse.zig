@@ -1,5 +1,6 @@
 const std = @import("std");
 const testing = std.testing;
+
 const timex = @import("stdx").time;
 
 test "parse the timeout text a config file carries" {

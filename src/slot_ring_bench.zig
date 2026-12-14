@@ -4,13 +4,12 @@
 //! is a CAS loop (Vyukov's shape), so the contended number is the real
 //! cost: one successful RMW plus a retry share.
 
-const testingx = @import("testingx");
-
 const std = @import("std");
 const Thread = std.Thread;
 
 const stdx = @import("stdx");
 const slot_ring = stdx.slot_ring;
+const testingx = @import("testingx");
 
 const Ring = slot_ring.Mpsc(.{ .wake = .none });
 const EventfdRing = slot_ring.Mpsc(.{ .wake = .eventfd });

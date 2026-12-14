@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const memx = @import("stdx").mem;
 
 // The length lives in the type, so a key cannot be copied with the wrong

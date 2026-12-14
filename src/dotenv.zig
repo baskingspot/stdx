@@ -85,8 +85,8 @@
 const std = @import("std");
 const ascii = std.ascii;
 const assert = std.debug.assert;
-const mem = std.mem;
 const print = std.debug.print;
+const mem = std.mem;
 const testing = std.testing;
 
 const shell = @import("shell.zig");

@@ -1,10 +1,9 @@
 //! The fmt module's benchmarks: strict integer parsing, checked and
 //! unchecked.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const fmt = stdx.fmt;
+const testingx = @import("testingx");
 
 pub fn benchmarkAtoi(b: *testingx.B) !void {
     var sink: u64 = 0;

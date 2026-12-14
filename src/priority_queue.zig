@@ -11,9 +11,9 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const testing = std.testing;
 const math = std.math;
 const Order = math.Order;
+const testing = std.testing;
 
 /// A priority queue that stores up to `buffer_capacity` elements in a
 /// `[buffer_capacity]T` array embedded in the value.

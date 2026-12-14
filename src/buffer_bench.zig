@@ -1,10 +1,9 @@
 //! The buffer module's benchmarks: the append path and the queue's
 //! write/consume/rebase cycle.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const buffer = stdx.buffer;
+const testingx = @import("testingx");
 
 pub fn benchmarkArrayAppend(b: *testingx.B) !void {
     var list: buffer.Array(u32, 256) = .empty;

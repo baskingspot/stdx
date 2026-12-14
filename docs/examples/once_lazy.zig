@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const once = @import("stdx").once;
 
 var calls: u32 = 0;

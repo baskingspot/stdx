@@ -14,10 +14,10 @@
 //! value out of an unsync cell. Do not copy a cell after use.
 
 const std = @import("std");
-const Io = std.Io;
-const assert = std.debug.assert;
-const testing = std.testing;
 const atomic = std.atomic;
+const assert = std.debug.assert;
+const Io = std.Io;
+const testing = std.testing;
 
 /// A single-threaded set-once value.
 pub fn Cell(comptime T: type) type {

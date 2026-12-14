@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const slot = @import("stdx").slot;
 
 // The links live in the entry, at comptime-known field names. The pool owns

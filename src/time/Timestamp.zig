@@ -10,15 +10,15 @@
 //! compact value and not the wide one.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const Io = std.Io;
 const math = std.math;
-const time = std.time;
 const testing = std.testing;
-const assert = std.debug.assert;
+const time = std.time;
 
-const Duration = @import("Duration.zig");
 // The stdx time module, for the clock read. `time` is `std.time` here.
 const timex = @import("../time.zig");
+const Duration = @import("Duration.zig");
 
 const Timestamp = @This();
 

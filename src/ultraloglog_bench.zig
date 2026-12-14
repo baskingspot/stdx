@@ -1,10 +1,9 @@
 //! UltraLogLog benchmarks: steady-state `add`, `estimate`, and `merge` at
 //! `p = 14` (16 KiB, ~0.61% RSE).
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const ultraloglog = stdx.ultraloglog;
+const testingx = @import("testingx");
 
 const keys = blk: {
     @setEvalBranchQuota(20_000);

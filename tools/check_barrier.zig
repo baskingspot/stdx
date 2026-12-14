@@ -12,8 +12,8 @@
 //! bodies: the two can be the same length and still do different things.
 
 const std = @import("std");
-const Io = std.Io;
 const print = std.debug.print;
+const Io = std.Io;
 
 const Range = struct { start: usize, end: usize };
 

@@ -2,10 +2,10 @@
 //! against std's length-bucketed StaticStringMap over the same 1000 keys.
 
 const std = @import("std");
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const prefix_map = stdx.prefix_map;
+const testingx = @import("testingx");
 
 const n = 1000;
 var key_buf: [n][40]u8 = undefined;

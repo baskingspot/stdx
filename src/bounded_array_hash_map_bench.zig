@@ -2,10 +2,9 @@
 //! crossover suite against `swiss.Auto` — the incumbent baseline. Same
 //! keys, same capacities, both sizes (see swiss/bench.zig for the story).
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const robin = stdx.bounded_array_hash_map;
+const testingx = @import("testingx");
 
 // The small workload: 3000 keys in 3584 capacity, u64 — cached, fingerprint
 // precision decides.

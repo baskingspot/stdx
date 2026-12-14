@@ -13,11 +13,11 @@
 //! `deinit`.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const heap = std.heap;
 const mem = std.mem;
 const Alignment = mem.Alignment;
 const Allocator = mem.Allocator;
-const assert = std.debug.assert;
 const testing = std.testing;
 const builtin = @import("builtin");
 

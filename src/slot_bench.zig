@@ -4,10 +4,9 @@
 //! line per stored entry while the list pays one per live entry. That
 //! difference is the reason the primitive exists.
 
-const testingx = @import("testingx");
-
 const stdx = @import("stdx");
 const slot = stdx.slot;
+const testingx = @import("testingx");
 
 const capacity = 1024;
 const live = 16;

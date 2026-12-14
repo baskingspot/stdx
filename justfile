@@ -91,9 +91,9 @@ show-fn FN:
 [doc("Lint: ziglint, the ast-grep rules, Zig, Nix, Markdown and CSS, the workflows, and justfile formatting")]
 [group("lint")]
 lint:
-    ziglint-0-17
+    ziglint
     baskingspot-lint src tools
-    zig fmt --check src tools docs/examples build.zig build.zig.zon
+    ziglint fmt --check src tools docs/examples build.zig build.zig.zon
     nix fmt -- --ci
     oxfmt --check README.md AGENTS.md IDEAS.md THIRD_PARTY.md .pi/agents docs/VOICE.md docs/content docs/static .github wrangler.jsonc .oxfmtrc.jsonc docs/config.toml
     actionlint
@@ -103,7 +103,7 @@ lint:
 [doc("Format everything lint checks")]
 [group("lint")]
 fmt:
-    zig fmt src tools docs/examples build.zig build.zig.zon
+    ziglint fmt src tools docs/examples build.zig build.zig.zon
     nix fmt
     oxfmt README.md AGENTS.md IDEAS.md THIRD_PARTY.md .pi/agents docs/VOICE.md docs/content docs/static .github wrangler.jsonc .oxfmtrc.jsonc docs/config.toml
     just --fmt

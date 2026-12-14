@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const prefix_map = @import("stdx").prefix_map;
 
 // The tree is a constant. Shared prefixes are stored once.

@@ -116,16 +116,16 @@
 //! futex flavor is exercised on Linux futex semantics.
 
 const std = @import("std");
-const testing = std.testing;
-const Allocator = std.mem.Allocator;
-const heap = std.heap;
 const atomic = std.atomic;
+const assert = std.debug.assert;
+const comptimePrint = std.fmt.comptimePrint;
+const heap = std.heap;
 const Io = std.Io;
 const math = std.math;
+const Allocator = std.mem.Allocator;
 const linux = std.os.linux;
+const testing = std.testing;
 const Thread = std.Thread;
-const comptimePrint = std.fmt.comptimePrint;
-const assert = std.debug.assert;
 const builtin = @import("builtin");
 
 comptime {

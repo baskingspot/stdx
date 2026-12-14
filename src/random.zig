@@ -10,10 +10,10 @@
 //! thread-local state, and no RNG state is shared to steal.
 
 const std = @import("std");
-const linux = std.os.linux;
 const math = std.math;
-const testing = std.testing;
+const linux = std.os.linux;
 const DefaultCsprng = std.Random.DefaultCsprng;
+const testing = std.testing;
 const builtin = @import("builtin");
 
 comptime {

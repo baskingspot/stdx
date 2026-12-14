@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const enums = @import("stdx").enums;
 
 const PoolMode = enum { transaction, session, statement, unknown };

@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const utf8 = @import("stdx").utf8;
 
 // A document is valid UTF-8, or one byte breaks a sequence and the prefix

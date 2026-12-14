@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const random = @import("stdx").random;
 
 // No `Io` value, no error union: the generator never fails after it seeds.

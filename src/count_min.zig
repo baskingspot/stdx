@@ -18,12 +18,12 @@
 //! `std.hash_map` split and delegate every operation to `Sketch`.
 
 const std = @import("std");
-const math = std.math;
-const testing = std.testing;
-const mem = std.mem;
 const Wyhash = std.hash.Wyhash;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
+const math = std.math;
+const mem = std.mem;
+const testing = std.testing;
 
 /// Error-bound sizing parameters for `Config.fromError`.
 // ast-grep-ignore: public-struct-field-default -- comptime config: call sites override one knob

@@ -6,11 +6,11 @@
 const std = @import("std");
 const Io = std.Io;
 const time = std.time;
-const testingx = @import("testingx");
 
 const stdx = @import("stdx");
 const log = stdx.log;
 const net = stdx.net;
+const testingx = @import("testingx");
 
 const JsonLog = log.Logger(.{ .format = .json, .ring = .{ .wake = .none } });
 const LogfmtLog = log.Logger(.{ .format = .logfmt, .ring = .{ .wake = .none } });

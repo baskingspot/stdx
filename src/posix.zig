@@ -14,9 +14,9 @@
 //! which no caller setting options from configuration can survive.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const mem = std.mem;
 const posix = std.posix;
-const assert = std.debug.assert;
 const testing = std.testing;
 
 /// An optional POSIX descriptor in one four-byte word. `-1` is `.none`.
@@ -163,7 +163,7 @@ test OptionalFd {
     try testing.expectEqual(@as(?posix.fd_t, null), OptionalFd.none.get());
 
     for ([_]posix.fd_t{ 0, 1, std.math.maxInt(posix.fd_t) }) |descriptor| {
-        const stored = OptionalFd.init(descriptor);
+        const stored: OptionalFd = .init(descriptor);
         try testing.expectEqual(descriptor, stored.get().?);
     }
 }

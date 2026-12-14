@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const jsonc = @import("stdx").jsonc;
 
 // The scrub never moves a byte, so a std.json diagnostic names the same

@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+
 const RateLimit = @import("stdx").time.RateLimit;
 
 // A failure that repeats per connection logs once per interval. The

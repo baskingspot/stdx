@@ -52,8 +52,8 @@ pub const swiss = @import("swiss.zig");
 pub const time = @import("time.zig");
 pub const timers = @import("timers.zig");
 pub const ultraloglog = @import("ultraloglog.zig");
-pub const Uuid = @import("Uuid.zig");
 pub const utf8 = @import("utf8.zig");
+pub const Uuid = @import("Uuid.zig");
 pub const wire = @import("wire.zig");
 
 // The platform-pruned modules: imported here, exported below.
