@@ -361,9 +361,10 @@ fn maskFromUsize(comptime T: type, m: usize) T {
 ///
 /// The body follows `std.crypto.timing_safe.valueBarrier`: a value wider than
 /// a machine word is split into words, so a `u128` stays in registers. A
-/// target without general-purpose registers has no register to name; SPIR-V
-/// returns the value unchanged, and wasm uses the register form, which spills
-/// to memory.
+/// vector takes the same path: its bits are one unsigned integer of the vector
+/// width, which crosses the barrier and is bitcast back. A target without
+/// general-purpose registers has no register to name; SPIR-V returns the value
+/// unchanged, and wasm uses the register form, which spills to memory.
 pub fn valueBarrier(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     comptime {
