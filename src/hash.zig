@@ -9,8 +9,9 @@
 //! `hash` for one buffer, and `append(digest, more)` to continue from a
 //! stored one. The polynomial is not `std.hash.Crc32`'s IEEE one, and
 //! `std.hash.crc.@"CRC-32/ISCSI"`'s `crc` field is a digest only on some
-//! targets. The kernels are SSE4.2 on x86-64, ARMv8's `crc32c` on aarch64,
-//! and slice-by-16 tables elsewhere.
+//! targets. A baseline x86-64 or aarch64 build picks SSE4.2 or ARMv8's
+//! `crc32c` at run time through arch and falls back to slice-by-16 tables;
+//! other targets use the tables.
 
 const std = @import("std");
 const testing = std.testing;

@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const arch = @import("arch");
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -12,6 +14,47 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const arch_dep = b.dependency("arch", .{ .target = target, .optimize = optimize });
+    const crc32c_x86_levels = [_]arch.x86_64.Level{
+        .{
+            .id = "crc32",
+            .model = &std.Target.x86.cpu.x86_64_v2,
+            .add = &.{},
+            .need = &.{.crc32},
+        },
+        arch.x86_64.baseline,
+    };
+    const crc32c_arm_levels = [_]arch.aarch64.Level{
+        .{
+            .id = "crc32",
+            .model = &std.Target.aarch64.cpu.generic,
+            .add = &.{.crc32},
+            .need = &.{.crc32},
+            .min_sve_bytes = 0,
+        },
+        arch.aarch64.baseline,
+    };
+    const crc32c_impl = if (target.result.cpu.arch == .aarch64)
+        arch.addResolved(b, arch_dep, .{
+            .name = "crc32c_impl",
+            .target = target,
+            .optimize = optimize,
+            .source = b.path("src/hash/crc32c_kernel.zig"),
+            .api = b.path("src/hash/crc32c_api.zig"),
+            .names = &.{"crc32cAppend"},
+            .levels = &crc32c_arm_levels,
+        })
+    else
+        arch.addResolved(b, arch_dep, .{
+            .name = "crc32c_impl",
+            .target = target,
+            .optimize = optimize,
+            .source = b.path("src/hash/crc32c_kernel.zig"),
+            .api = b.path("src/hash/crc32c_api.zig"),
+            .names = &.{"crc32cAppend"},
+            .levels = &crc32c_x86_levels,
+        });
+    mod.addImport("crc32c_impl", crc32c_impl);
 
     if (b.pkg_hash.len != 0) return;
 
@@ -39,6 +82,16 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run stdx tests");
     test_step.dependOn(&run_mod_tests.step);
+    const crc32c_kernel_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/hash/crc32c_kernel.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+        .test_runner = test_runner,
+        .use_llvm = true,
+    });
+    test_step.dependOn(&b.addRunArtifact(crc32c_kernel_tests).step);
 
     // The guide's examples (docs/examples) are real programs against the
     // public module, tested with everything else.

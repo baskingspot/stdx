@@ -11,6 +11,10 @@
             .hash = "testingx-0.6.0-ib95-yaGAwC1_nvSTOk8ktbCgVfBtDAVTCjNKgXRxBeo",
             .lazy = true,
         },
+        .arch = .{
+            .url = "git+https://github.com/baskingspot/arch#75cd1b8091199bb944e46c9dc458415719c5eb1c",
+            .hash = "arch-0.0.0-cFqf7ItnAQCgVh-A9IlNDvuJ6cOMa5WgJfZQUjMbPK6r",
+        },
     },
     .paths = .{
         "build.zig",

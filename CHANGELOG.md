@@ -5,6 +5,14 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `hash.crc32c` selects its SSE4.2 or ARMv8 CRC kernel at run time through
+  `arch`, so baseline x86-64 and aarch64 builds use the hardware kernel on
+  hosts that have it and keep the slice-by-16 fallback otherwise. Native and
+  named-CPU builds compile the kernel directly. The new `arch` dependency is
+  pinned to `75cd1b8`; the public API is unchanged.
+
 ## [0.9.0] - 2026-12-14
 
 The `dotenv` changes below are source breaks:
