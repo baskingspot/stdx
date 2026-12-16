@@ -4,11 +4,13 @@ Working notes for AI coding agents in stdx.
 
 ## Environment
 
-Zig 0.17. `nix develop` provides zig, zls, `ziglint-0-17`, zigdoc, oxfmt,
-just, and the base tools (actionlint, zizmor, pinact, fd, gh, ripgrep,
-treefmt), plus the site tools (zola, wrangler, and `baskingspot-docs`, from
-the `docs` module). The flake is the tool contract: nothing on PATH outside
-the devshell.
+Zig 0.17. Direnv loads the dev shell from `.envrc`, which provides zig, zls,
+`ziglint-0-17`, zigdoc, oxfmt, just, and the base tools (actionlint, zizmor,
+pinact, fd, gh, ripgrep, treefmt), plus the site tools (zola, wrangler, and
+`baskingspot-docs`, from the `docs` module). The shell is already in it, so
+run commands directly. For another directory's dev shell, use
+`direnv exec <dir> <command>`. The flake is the tool contract: nothing on PATH
+outside the devshell.
 
 `zig fmt` migrates `@intFromEnum` and `@enumFromInt` to `@backingInt` and
 `@fromBackingInt`, so write the new forms directly. The `**` array-repeat

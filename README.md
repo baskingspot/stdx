@@ -65,7 +65,7 @@ stdx builds with Zig 0.17.
 just ci
 ```
 
-`nix develop` provides the toolchain and the site tools. `just` lists the recipes, and `just ci` runs what CI runs. `just guide` serves the guide with live reload, and `just doc` builds the whole site into `zig-out/site/stdx/`.
+Direnv loads the dev shell from `.envrc`, which provides the toolchain and the site tools. `just` lists the recipes, and `just ci` runs what CI runs. `just guide` serves the guide with live reload, and `just doc` builds the whole site into `zig-out/site/stdx/`.
 
 ## License
 
