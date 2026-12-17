@@ -67,6 +67,19 @@ pub const Error = error{
     NoSpaceLeft,
 };
 
+/// The errors `decodeExact` returns.
+pub const DecodeExactError = error{
+    /// A byte in the input is not in the alphabet. A pad character where
+    /// it does not belong is reported as this error or as `InvalidPadding`
+    /// depending on which path found it; both mean the input is rejected.
+    InvalidCharacter,
+    /// The pad characters or the unused trailing bits of a partial group are
+    /// not valid for this codec.
+    InvalidPadding,
+    /// The input does not decode to exactly the requested byte count.
+    InvalidLength,
+};
+
 /// A base64 codec: 64 distinct alphabet characters and an optional pad
 /// character. `standard` and the three other constants are the codecs RFC
 /// 4648 defines; a caller with its own alphabet calls this directly.
@@ -238,6 +251,23 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
             }
             assert(o == out_len);
             return dest[0..out_len];
+        }
+
+        /// Decode canonical base64 that must encode exactly `N` bytes,
+        /// returning the bytes by value.
+        ///
+        /// Any input that does not decode to exactly `N` bytes returns
+        /// `error.InvalidLength`, including the `N - 1` and `N + 1` byte
+        /// inputs that share a padded encoded length with `N`.
+        pub fn decodeExact(comptime N: usize, source: []const u8) DecodeExactError![N]u8 {
+            if (source.len != encodedLen(N)) return error.InvalidLength;
+            var out: [N]u8 = undefined;
+            const decoded = decode(&out, source) catch |err| return switch (err) {
+                error.NoSpaceLeft => error.InvalidLength,
+                error.InvalidCharacter, error.InvalidPadding => |e| e,
+            };
+            if (decoded.len != N) return error.InvalidLength;
+            return out;
         }
 
         /// The pad count a partial group of `symbols` characters must
@@ -1096,6 +1126,47 @@ fn stdError(case: []const u8) ?anyerror {
     } else |err| {
         return err;
     }
+}
+
+test "decodeExact: round-trip across partial groups" {
+    inline for (.{ 0, 1, 2, 3, 4, 5, 31, 32, 33 }) |n| {
+        var source: [n]u8 = undefined;
+        for (&source, 0..) |*byte, i| byte.* = @truncate(i *% 37 +% n);
+        inline for (.{ standard, standard_no_pad, url_safe, url_safe_no_pad }) |codec| {
+            var chars: [codec.encodedLen(n)]u8 = undefined;
+            const encoded = codec.encode(&chars, &source);
+            const decoded = try codec.decodeExact(n, encoded);
+            try testing.expectEqualSlices(u8, &source, &decoded);
+        }
+    }
+}
+
+test "decodeExact: rejects every size but N" {
+    // 31, 32, and 33 bytes all encode to 44 padded characters.
+    const bytes31: [31]u8 = @splat('x');
+    const bytes32: [32]u8 = @splat('x');
+    const bytes33: [33]u8 = @splat('x');
+    var chars: [44]u8 = undefined;
+
+    _ = standard.encode(&chars, &bytes32);
+    const decoded = try standard.decodeExact(32, &chars);
+    try testing.expectEqualSlices(u8, &bytes32, &decoded);
+
+    _ = standard.encode(&chars, &bytes31);
+    try testing.expectError(error.InvalidLength, standard.decodeExact(32, &chars));
+
+    _ = standard.encode(&chars, &bytes33);
+    try testing.expectError(error.InvalidLength, standard.decodeExact(32, &chars));
+}
+
+test "decodeExact: rejects malformed input with the decode errors" {
+    try testing.expectError(error.InvalidLength, standard.decodeExact(2, "Zm="));
+    try testing.expectError(error.InvalidCharacter, standard.decodeExact(2, "Zm!="));
+    try testing.expectError(error.InvalidPadding, standard.decodeExact(1, "Zh=="));
+    try testing.expectError(error.InvalidPadding, standard.decodeExact(2, "===="));
+    try testing.expectError(error.InvalidLength, standard_no_pad.decodeExact(1, "AAA"));
+    try testing.expectError(error.InvalidPadding, standard_no_pad.decodeExact(1, "AB"));
+    try testing.expectError(error.InvalidCharacter, standard_no_pad.decodeExact(1, "A!"));
 }
 
 test "decode: a destination that is too small" {
