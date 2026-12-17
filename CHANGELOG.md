@@ -9,6 +9,10 @@ All notable changes to stdx are recorded here. The format follows
 
 - `base64.Codec.decodeExact`: decode canonical base64 that must encode exactly `N` bytes into a `[N]u8` by value. Any other size returns `error.InvalidLength`, including the `N - 1` and `N + 1` inputs that share a padded encoded length with `N`.
 
+### Changed
+
+- `utf8`: 16-byte ASCII checks and a scalar high-bit scan before the shift-DFA, so strings shorter than 32 bytes and ASCII tails skip the table path in `validate`, `validUpTo`, and `State.feed`.
+
 ## [0.9.0] - 2026-12-14
 
 The `dotenv` changes below are source breaks:

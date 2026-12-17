@@ -9,6 +9,8 @@ const utf8 = stdx.utf8;
 const testingx = @import("testingx");
 
 const len = 1 << 16;
+const short_12 = 12;
+const short_20 = 20;
 
 var ascii_text: [len]u8 = undefined;
 var wide_text: [len]u8 = undefined;
@@ -49,6 +51,48 @@ pub fn benchmarkAsciiStd(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         const hidden = b.blackBox(ascii_text[0..len]);
+        sink +%= @intFromBool(std.unicode.utf8ValidateSlice(hidden));
+    }
+}
+
+/// A 12-byte ASCII field: the scalar high-bit scan, with no vector chunk.
+pub fn benchmarkAsciiShort12(b: *testingx.B) !void {
+    fill();
+    var sink: usize = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        const hidden = b.blackBox(ascii_text[0..short_12]);
+        sink +%= utf8.validUpTo(hidden);
+    }
+}
+
+pub fn benchmarkAsciiShort12Std(b: *testingx.B) !void {
+    fill();
+    var sink: usize = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        const hidden = b.blackBox(ascii_text[0..short_12]);
+        sink +%= @intFromBool(std.unicode.utf8ValidateSlice(hidden));
+    }
+}
+
+/// A 20-byte ASCII field: one 16-byte check, then the scalar scan.
+pub fn benchmarkAsciiShort20(b: *testingx.B) !void {
+    fill();
+    var sink: usize = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        const hidden = b.blackBox(ascii_text[0..short_20]);
+        sink +%= utf8.validUpTo(hidden);
+    }
+}
+
+pub fn benchmarkAsciiShort20Std(b: *testingx.B) !void {
+    fill();
+    var sink: usize = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        const hidden = b.blackBox(ascii_text[0..short_20]);
         sink +%= @intFromBool(std.unicode.utf8ValidateSlice(hidden));
     }
 }

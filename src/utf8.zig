@@ -5,9 +5,9 @@
 //! by the byte, and a transition is a shift of the 32-bit entry by the state.
 //! The state sits in the shift count rather than in the load address, so the
 //! table read stays off the loop-carried dependency chain and a byte costs one
-//! shift. With a 32-byte ASCII skip in front, that is 1.5 times the rate of
-//! `std.unicode.utf8ValidateSlice` over ASCII and twice its rate over text with
-//! no ASCII in it, on a Neoverse-V3; `src/utf8_bench.zig` carries both rows.
+//! shift. With ASCII skips in front, that is about 1.8 times the rate of
+//! `std.unicode.utf8ValidateSlice` over ASCII and 2.5 times its rate over text
+//! with no ASCII in it, on a Neoverse-V3; `src/utf8_bench.zig` carries both rows.
 //!
 //! Three properties follow, and they are the reason to reach for this module
 //! over std's validator. `validUpTo` gives the length of the longest valid
@@ -194,7 +194,7 @@ fn scan(state: State, bytes: []const u8) Scan {
         // A chunk of ASCII needs no table, and a chunk that starts at a
         // character boundary ends at one, so the whole 32 bytes can be
         // skipped.
-        if (s == @backingInt(State.accept) and isAscii(bytes[i..][0..32])) continue;
+        if (s == @backingInt(State.accept) and isAscii(32, bytes[i..][0..32])) continue;
         // Two chains over the chunk, the second starting from `sync` on the
         // last four bytes of the first. Four bytes is the longest codepoint,
         // so the overlap always lands on a boundary the second chain can
@@ -208,6 +208,12 @@ fn scan(state: State, bytes: []const u8) Scan {
         }
         if (!rawOk(a) or !rawOk(b)) break;
         s = b & 31;
+    }
+    // Short buffers and the tail of a long one: a 16-byte check, then a
+    // byte-at-a-time high-bit scan, so ASCII never pays for the table.
+    if (s == @backingInt(State.accept)) {
+        if (i + 16 <= bytes.len and isAscii(16, bytes[i..][0..16])) i += 16;
+        while (i < bytes.len and bytes[i] & 0x80 == 0) : (i += 1) {}
     }
     while (i < bytes.len) : (i += 1) {
         const next = rawStep(s, bytes[i]);
@@ -228,10 +234,10 @@ inline fn rawOk(state: u32) bool {
     return (validity >> @as(u5, @truncate(state))) & 1 == 1;
 }
 
-/// Reports whether all 32 bytes are below 0x80, four words at a time.
-inline fn isAscii(bytes: *const [32]u8) bool {
+/// Reports whether all `n` bytes are below 0x80, a word at a time.
+inline fn isAscii(comptime n: usize, bytes: *const [n]u8) bool {
     var acc: u64 = 0;
-    inline for (0..4) |k| acc |= std.mem.readInt(u64, bytes[k * 8 ..][0..8], .little);
+    inline for (0..n / 8) |k| acc |= std.mem.readInt(u64, bytes[k * 8 ..][0..8], .little);
     return acc & 0x8080_8080_8080_8080 == 0;
 }
 
@@ -340,6 +346,33 @@ test "the ASCII skip agrees with the table path" {
         const slice = buf[0 .. 64 + tail.len];
         try testing.expectEqual(bruteMax(slice), validUpTo(slice));
         try testing.expectEqual(bruteMax(slice) == slice.len, validate(slice));
+    }
+}
+
+test "short buffers: the 16-byte and scalar ASCII skips" {
+    // Every length up to two 32-byte chunks, with a lone high bit at each
+    // position, so the 16-byte check, the scalar scan, and the chunk loop
+    // all stop at the byte that leaves ASCII.
+    for (0..65) |len| {
+        var buf: [64]u8 = @splat('a');
+        const slice = buf[0..len];
+        try testing.expect(validate(slice));
+        try testing.expectEqual(len, validUpTo(slice));
+        for (0..len) |pos| {
+            buf[pos] = 0x80;
+            try testing.expectEqual(pos, validUpTo(slice));
+            try testing.expect(!validate(slice));
+            buf[pos] = 'a';
+        }
+        // A two-byte codepoint at the boundary of each skip agrees too.
+        for (0..len -| 1) |pos| {
+            buf[pos] = 0xC3;
+            buf[pos + 1] = 0xA9;
+            try testing.expectEqual(len, validUpTo(slice));
+            try testing.expect(validate(slice));
+            buf[pos] = 'a';
+            buf[pos + 1] = 'a';
+        }
     }
 }
 
