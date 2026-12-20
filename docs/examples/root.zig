@@ -14,6 +14,7 @@ const slot_ring_logging_example = @import("slot_ring_logging.zig");
 
 pub const base32_token = @import("base32_token.zig");
 pub const base64_codec = @import("base64_codec.zig");
+pub const bech32_key = @import("bech32_key.zig");
 pub const bounded_writer_response = @import("bounded_writer_response.zig");
 pub const btree_ordered_map = @import("btree_ordered_map.zig");
 pub const containers_bit_set_scratch = @import("containers_bit_set_scratch.zig");

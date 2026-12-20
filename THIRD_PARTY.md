@@ -271,6 +271,39 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## age bech32
+
+Upstream: https://github.com/FiloSottile/age (`internal/bech32`, main branch).
+License: MIT-style notice in `internal/bech32/bech32.go`, Copyright (c) 2017
+Takatoshi Nakagawa and Copyright (c) 2019 The age Authors — terms reproduced
+below.
+
+`src/bech32.zig` implements BIP173 with the rules age uses for its key strings:
+no 90-character limit, the checksum over the lowercase form, an encoder that
+follows the HRP case, and a decoder that accepts all-uppercase or
+all-lowercase input. The long test vectors are from the age bech32 tests.
+
+Copyright (c) 2017 Takatoshi Nakagawa
+Copyright (c) 2019 The age Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
 ## Design references
 
 These are designs stdx implemented on its own. No code was copied, so no

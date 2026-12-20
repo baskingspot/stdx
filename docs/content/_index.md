@@ -23,6 +23,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Binary encoding](#binary-encoding): `wire.Writer` writes integers, enums, slices, and varints into caller-owned bytes, with the byte order fixed at comptime and a slot for a length or checksum written later; `wire.Reader` reads them back and can peek without consuming.
 - [Base64](#base64): the RFC 4648 codec at comptime: the four alphabets, exact lengths before the call, and a decode that is the validation. The kernels move a vector per instruction.
 - [Base32](#base32): a Crockford base32 codec for fixed-shape machine tokens. The decode itself is the validation, and every spelling outside the lowercase alphabet fails.
+- [Bech32](#bech32): BIP173 checksummed key strings with no 90-character limit. `encodeWords` and `decodeWords` are the 5-bit data layer; `encode` and `decode` convert bytes.
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
@@ -109,6 +110,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`base32`](api/#stdx.base32)                                 | Crockford base32 codec for fixed-shape machine tokens: lowercase-only `encode` and `decode`, where the decode is the validation.                                                    |
 | [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `State` for input read in pieces.                                                                    |
 | [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four alphabets, `encode` and `decode` over caller-owned bytes, and vector kernels on aarch64.                                                                      |
+| [`bech32`](api/#stdx.bech32)                                 | BIP173 checksummed key strings: `encodeWords` and `decodeWords` over the 5-bit data part, `encode` and `decode` over bytes, and no 90-character limit.                              |
 | [`bit_set`](api/#stdx.bit_set)                               | Fixed-capacity bitsets. `Scratch` resets without clearing the dirty backing words.                                                                                                  |
 | [`bloom`](api/#stdx.bloom)                                   | Bloom filters with a fixed capacity.                                                                                                                                                |
 | [`bounded_array_hash_map`](api/#stdx.bounded_array_hash_map) | An insertion-ordered hash map with a fixed capacity and no allocator.                                                                                                               |
@@ -782,6 +784,22 @@ The wire form is lowercase only. `encode` emits the lowercase Crockford alphabet
 
 ```zig
 {{ load_data(path="examples/base32_token.zig", format="plain") | trim_end }}
+```
+
+# Bech32
+
+`bech32` implements BIP173 without the 90-character limit. The data part is a run of 5-bit values, and the six-character BCH checksum covers the HRP and those values. Typed keys use it: an age recipient starts with `age1`, an age identity with `AGE-SECRET-KEY-1`, and a typo fails the checksum before any crypto reads the key.
+
+The 5-bit data part is the primitive. `encodeWords` takes one value in 0..31 per byte, and `decodeWords` returns the values as written. The HRP names the key type, and the last `1` in the string separates it from the data.
+
+`encode` and `decode` are the byte form. They convert between bytes and 5-bit groups with the BIP173 padding rule: the final group is at most four bits and its padding bits are zero. A nonzero pad byte or more than four padding bits is `error.InvalidPadding`. The byte form is what an age key uses.
+
+Every function writes into buffers the caller owns and allocates nothing. The output follows the case of the HRP: a lowercase HRP writes lowercase, and an uppercase HRP writes uppercase, which is how an age identity stays uppercase. The checksum always covers the lowercase form. A decoder accepts an all-lowercase or an all-uppercase string and returns `error.MixedCase` for a mix. `error.InvalidHrp` marks an empty HRP or a byte outside the printable US-ASCII range 33..126. `error.MissingSeparator` marks a string with no `1`. `error.InvalidCharacter` marks a data character outside the alphabet. `error.InvalidLength` marks a data part shorter than the six checksum characters. `error.InvalidChecksum` marks a checksum that does not match.
+
+There is no length cap on the HRP or the data part. `encodedLen(hrp_len, data_len)` and `encodedWordsLen(hrp_len, word_len)` give the output size. `decodedUpperBound(source_len)` gives a buffer size that holds any decoded byte payload of that string length.
+
+```zig
+{{ load_data(path="examples/bech32_key.zig", format="plain") | trim_end }}
 ```
 
 # UTF-8

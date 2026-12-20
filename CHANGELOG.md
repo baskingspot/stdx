@@ -7,6 +7,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
+- `bech32`: Bech32 (BIP173) encoding and decoding without the 90-character limit, for checksummed key strings such as age recipients and identities. `encode` and `decode` convert bytes, `encodeWords` and `decodeWords` expose the 5-bit data part, the checksum covers the lowercase form, an all-uppercase or all-lowercase string decodes, and every function allocates nothing.
 - `base64.Codec.decodeExact`: decode canonical base64 that must encode exactly `N` bytes into a `[N]u8` by value. Any other size returns `error.InvalidLength`, including the `N - 1` and `N + 1` inputs that share a padded encoded length with `N`.
 
 ### Changed
