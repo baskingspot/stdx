@@ -421,7 +421,7 @@ test "the failed state absorbs every byte" {
 }
 
 test "agrees with the standard library" {
-    var prng = std.Random.DefaultPrng.init(0x5EED);
+    var prng: std.Random.DefaultPrng = .init(0x5EED);
     const random = prng.random();
     var buf: [192]u8 = undefined;
     const alphabet = [_]u8{

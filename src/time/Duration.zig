@@ -442,7 +442,7 @@ test Duration {
 test "unit constructors distinguish the input units" {
     const duration: Duration = try .fromMilliseconds(250);
     try testing.expectEqual(@as(u64, 250_000_000), duration.nanoseconds);
-    const assigned = Duration.fromNanoseconds(250_000_000);
+    const assigned: Duration = .fromNanoseconds(250_000_000);
     try testing.expectEqual(@as(u64, 250), assigned.toMilliseconds());
     try testing.expectEqual(@as(u64, 2), (try Duration.fromSeconds(2)).toSeconds());
     const measured: Duration = try .fromMicroseconds(3_000);

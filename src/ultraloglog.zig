@@ -770,7 +770,7 @@ test "fromBytes validation and roundtrip" {
     for (0..200) |i| {
         sketch.addHash(Wyhash.hash(7, mem.asBytes(&i)));
     }
-    const restored = try S.fromBytes(sketch.asBytes().*);
+    const restored: S = try .fromBytes(sketch.asBytes().*);
     try testing.expectEqualSlices(u8, sketch.asBytes(), restored.asBytes());
     try testing.expectEqual(sketch.estimate(), restored.estimate());
 

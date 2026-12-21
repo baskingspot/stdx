@@ -1725,7 +1725,7 @@ test "multi-threaded producers, single consumer" {
 
     var received: usize = 0;
     const consumer: Consumer = .{ .ring = &ring, .received = &received };
-    const consumer_thread = try Thread.spawn(.{}, Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, Consumer.run, .{consumer});
 
     var producers: [num_producers]Producer = undefined;
     var threads: [num_producers]Thread = undefined;
@@ -1758,7 +1758,7 @@ test "futex shutdown wakes the waiter, no lost wake" {
         defer ring.deinit(testing.allocator);
 
         var result: bool = true;
-        const waiter = try Thread.spawn(.{}, struct {
+        const waiter: Thread = try .spawn(.{}, struct {
             fn run(r: *Ring, res: *bool) void {
                 // Empty ring: blocks until shutdown.
                 res.* = r.waitForData(0);
@@ -2001,7 +2001,7 @@ test "contended claims keep payloads distinct" {
         .received = &received,
         .duplicates = &duplicates,
     };
-    const consumer_thread = try Thread.spawn(.{}, Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, Consumer.run, .{consumer});
 
     var producers: [num_producers]Producer = undefined;
     var threads: [num_producers]Thread = undefined;
@@ -2284,7 +2284,7 @@ test "drop_oldest: threaded churn, received + displaced + refused == total" {
 
     var received: usize = 0;
     const consumer: Consumer = .{ .ring = &ring, .received = &received };
-    const consumer_thread = try Thread.spawn(.{}, Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, Consumer.run, .{consumer});
 
     var producers: [num_producers]Producer = undefined;
     var threads: [num_producers]Thread = undefined;
@@ -2384,7 +2384,7 @@ test "drop_oldest: contended claims keep payloads distinct" {
         .received = &received,
         .duplicates = &duplicates,
     };
-    const consumer_thread = try Thread.spawn(.{}, Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, Consumer.run, .{consumer});
 
     var producers: [num_producers]Producer = undefined;
     var threads: [num_producers]Thread = undefined;
@@ -2458,7 +2458,7 @@ test "drop_oldest: a paused reader refuses producers, then completes its window"
         }
     };
     const reader: Reader = .{ .ring = &ring, .state = &state };
-    const reader_thread = try Thread.spawn(.{}, Reader.run, .{reader});
+    const reader_thread: Thread = try .spawn(.{}, Reader.run, .{reader});
 
     // Bounded wait for the pause, so a broken schedule fails the test
     // instead of hanging it.
@@ -2836,7 +2836,7 @@ test "futex waiter blocked behind an uncommitted claim is freed by its commit" {
     };
 
     const consumer: Consumer = .{ .ring = &ring, .received = &received };
-    const consumer_thread = try Thread.spawn(.{}, Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, Consumer.run, .{consumer});
 
     // Bound the arming spin: the commit must find a parked waiter, or
     // the test proves nothing. A consumer that never arms fails the
@@ -3323,7 +3323,7 @@ test "slot ring threaded chaos hammer: drop_new" {
     var seen: [H.num_producers][H.per_producer]bool = @splat(@splat(false));
 
     const consumer: H.Consumer = .{ .ring = &ring, .seen = &seen, .received = &received };
-    const consumer_thread = try Thread.spawn(.{}, H.Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, H.Consumer.run, .{consumer});
 
     var producers: [H.num_producers]H.Producer = undefined;
     var threads: [H.num_producers]Thread = undefined;
@@ -3357,7 +3357,7 @@ test "slot ring threaded chaos hammer: drop_oldest" {
     var seen: [H.num_producers][H.per_producer]bool = @splat(@splat(false));
 
     const consumer: H.Consumer = .{ .ring = &ring, .seen = &seen, .received = &received };
-    const consumer_thread = try Thread.spawn(.{}, H.Consumer.run, .{consumer});
+    const consumer_thread: Thread = try .spawn(.{}, H.Consumer.run, .{consumer});
 
     var producers: [H.num_producers]H.Producer = undefined;
     var threads: [H.num_producers]Thread = undefined;
@@ -3402,7 +3402,7 @@ test "eventfd: threaded churn with arm/disarm cycles, drop_new" {
         .received = &received,
         .stop = &stop,
     };
-    const consumer_thread = try Thread.spawn(.{}, H.Consumer.run, .{&consumer});
+    const consumer_thread: Thread = try .spawn(.{}, H.Consumer.run, .{&consumer});
 
     var producers: [H.num_producers]H.Producer = undefined;
     var threads: [H.num_producers]Thread = undefined;
@@ -3441,7 +3441,7 @@ test "eventfd: threaded churn with arm/disarm cycles, drop_oldest" {
         .received = &received,
         .stop = &stop,
     };
-    const consumer_thread = try Thread.spawn(.{}, H.Consumer.run, .{&consumer});
+    const consumer_thread: Thread = try .spawn(.{}, H.Consumer.run, .{&consumer});
 
     var producers: [H.num_producers]H.Producer = undefined;
     var threads: [H.num_producers]Thread = undefined;

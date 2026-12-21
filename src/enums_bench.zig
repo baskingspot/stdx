@@ -61,7 +61,7 @@ fn eqlThree(str: []const u8) u8 {
     return @backingInt(Mode.unknown);
 }
 
-const static_three = std.StaticStringMap(Mode).initComptime(three);
+const static_three: std.StaticStringMap(Mode) = .initComptime(three);
 
 fn staticMapThree(str: []const u8) u8 {
     return @backingInt(static_three.get(str) orelse Mode.unknown);
@@ -146,7 +146,7 @@ fn eqlSixteen(str: []const u8) u8 {
     return @backingInt(Mode16.unknown);
 }
 
-const static_sixteen = std.StaticStringMap(Mode16).initComptime(sixteen);
+const static_sixteen: std.StaticStringMap(Mode16) = .initComptime(sixteen);
 
 fn staticMapSixteen(str: []const u8) u8 {
     return @backingInt(static_sixteen.get(str) orelse Mode16.unknown);

@@ -108,7 +108,7 @@ pub fn elapsed(self: Timestamp, comptime clock: Io.Clock) Duration {
     );
     const later = now(clock);
     assert(later.nanoseconds >= self.nanoseconds);
-    return Duration.fromNanoseconds(later.nanoseconds - self.nanoseconds);
+    return .fromNanoseconds(later.nanoseconds - self.nanoseconds);
 }
 
 pub fn toMicroseconds(self: Timestamp) u64 {
@@ -192,8 +192,8 @@ test "now reads a clock into the compact word" {
     // Every clock maps the same way as `time.now`, and the compact value
     // agrees with the wide conversion to within one read's jitter.
     for ([_]Io.Clock{ .awake, .real, .boot, .cpu_process, .cpu_thread }) |clock| {
-        const compact = Timestamp.now(clock);
-        const wide = try Timestamp.fromStd(timex.now(clock));
+        const compact: Timestamp = .now(clock);
+        const wide: Timestamp = try .fromStd(timex.now(clock));
         const delta = if (compact.nanoseconds >= wide.nanoseconds)
             compact.nanoseconds - wide.nanoseconds
         else
@@ -202,8 +202,8 @@ test "now reads a clock into the compact word" {
     }
 
     // A monotonic clock never goes backwards between reads.
-    const first = Timestamp.now(.awake);
-    const second = Timestamp.now(.awake);
+    const first: Timestamp = .now(.awake);
+    const second: Timestamp = .now(.awake);
     try testing.expect(second.nanoseconds >= first.nanoseconds);
 
     // `now` returns the type itself, so a field takes a decl literal; that is

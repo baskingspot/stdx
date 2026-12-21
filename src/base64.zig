@@ -312,8 +312,8 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
         /// the fastest scalar implementation there, and a fallback slower
         /// than the thing this module replaces is not worth writing.
         const fallback = struct {
-            const encoder = std.base64.Base64Encoder.init(alphabet, pad_char);
-            const decoder = std.base64.Base64Decoder.init(alphabet, pad_char);
+            const encoder: std.base64.Base64Encoder = .init(alphabet, pad_char);
+            const decoder: std.base64.Base64Decoder = .init(alphabet, pad_char);
 
             fn decode(dest: []u8, source: []const u8) Error![]u8 {
                 const out_len = try decodedLen(source);
@@ -1053,7 +1053,7 @@ test "encode and decode: agree with std" {
     var source: [1024]u8 = undefined;
     var ours: [2048]u8 = undefined;
     var theirs: [2048]u8 = undefined;
-    var random = std.Random.DefaultPrng.init(0x5eed);
+    var random: std.Random.DefaultPrng = .init(0x5eed);
     for (0..64) |_| {
         const len = random.random().uintLessThan(usize, source.len + 1);
         random.random().bytes(source[0..len]);

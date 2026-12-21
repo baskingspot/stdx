@@ -50,7 +50,7 @@ const Prefixes = prefix_map.Map(u16);
 
 pub fn benchmarkPrefixMapGet(b: *testingx.B) !void {
     prepare();
-    const map = try Prefixes.init(&kvs, std.heap.page_allocator);
+    const map: Prefixes = try .init(&kvs, std.heap.page_allocator);
     defer map.deinit(std.heap.page_allocator);
 
     var sink: u32 = 0;
@@ -63,7 +63,7 @@ pub fn benchmarkPrefixMapGet(b: *testingx.B) !void {
 
 pub fn benchmarkPrefixMapLongest(b: *testingx.B) !void {
     prepare();
-    const map = try Prefixes.init(&kvs, std.heap.page_allocator);
+    const map: Prefixes = try .init(&kvs, std.heap.page_allocator);
     defer map.deinit(std.heap.page_allocator);
 
     var sink: u32 = 0;
@@ -78,7 +78,7 @@ const Static = std.StaticStringMap(u16);
 
 pub fn benchmarkStaticStringMapGet(b: *testingx.B) !void {
     prepare();
-    const map = try Static.init(&kvs, std.heap.page_allocator);
+    const map: Static = try .init(&kvs, std.heap.page_allocator);
     defer map.deinit(std.heap.page_allocator);
 
     var sink: u32 = 0;
@@ -91,7 +91,7 @@ pub fn benchmarkStaticStringMapGet(b: *testingx.B) !void {
 
 pub fn benchmarkStaticStringMapLongest(b: *testingx.B) !void {
     prepare();
-    const map = try Static.init(&kvs, std.heap.page_allocator);
+    const map: Static = try .init(&kvs, std.heap.page_allocator);
     defer map.deinit(std.heap.page_allocator);
 
     var sink: u32 = 0;

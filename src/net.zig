@@ -730,7 +730,7 @@ test Ip4Endpoint {
     const loopback: Ip4Endpoint = .init(.{ 127, 0, 0, 1 }, 5432);
     try testing.expectEqual(@as(u16, 5432), loopback.port);
 
-    const parsed = try Ip4Endpoint.parse("10.1.2.3", 6666);
+    const parsed: Ip4Endpoint = try .parse("10.1.2.3", 6666);
     try testing.expectEqualSlices(u8, &.{ 10, 1, 2, 3 }, &parsed.bytes);
 
     // Std round trips both directions.
@@ -761,20 +761,20 @@ test Ip4Endpoint {
 
 test HostPort {
     // A default port when the text has none.
-    const defaulted = try HostPort.parse("example.com", 53);
+    const defaulted: HostPort = try .parse("example.com", 53);
     try testing.expectEqualStrings("example.com", defaulted.host);
     try testing.expectEqual(@as(u16, 53), defaulted.port);
 
     // An explicit port.
-    const explicit = try HostPort.parse("10.0.0.1:853", 53);
+    const explicit: HostPort = try .parse("10.0.0.1:853", 53);
     try testing.expectEqualStrings("10.0.0.1", explicit.host);
     try testing.expectEqual(@as(u16, 853), explicit.port);
 
     // Bracketed IPv6, with and without a port.
-    const bracket_default = try HostPort.parse("[::1]", 53);
+    const bracket_default: HostPort = try .parse("[::1]", 53);
     try testing.expectEqualStrings("::1", bracket_default.host);
     try testing.expectEqual(@as(u16, 53), bracket_default.port);
-    const bracket_port = try HostPort.parse("[2001:db8::1]:853", 53);
+    const bracket_port: HostPort = try .parse("[2001:db8::1]:853", 53);
     try testing.expectEqualStrings("2001:db8::1", bracket_port.host);
     try testing.expectEqual(@as(u16, 853), bracket_port.port);
 

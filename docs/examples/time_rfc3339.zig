@@ -7,7 +7,7 @@ test "format a log timestamp" {
     var buffer: [32]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&buffer);
 
-    const timestamp = std.Io.Timestamp.fromNanoseconds(1_709_210_096_789_999_000);
+    const timestamp: std.Io.Timestamp = .fromNanoseconds(1_709_210_096_789_999_000);
     try timex.writeRfc3339(&writer, timestamp, .milliseconds);
 
     try std.testing.expectEqualStrings("2024-02-29T12:34:56.789Z", writer.buffered());

@@ -536,7 +536,7 @@ test "Array: items are fixed-length arrays" {
 test "Array: fromArray and toArray" {
     const Row = struct { a: u32, b: []const u8, c: u8 };
 
-    const arr = Array(Row, 3).fromArray(.{
+    const arr: Array(Row, 3) = .fromArray(.{
         .{ .a = 1, .b = "one", .c = 'a' },
         .{ .a = 2, .b = "two", .c = 'b' },
         .{ .a = 3, .b = "three", .c = 'c' },
@@ -551,7 +551,7 @@ test "Array: fromArray and toArray" {
 test "Array: sort" {
     const Row = struct { a: u32, c: u8 };
 
-    var arr = Array(Row, 5).fromArray(.{
+    var arr: Array(Row, 5) = .fromArray(.{
         .{ .a = 5, .c = 'e' },
         .{ .a = 3, .c = 'c' },
         .{ .a = 1, .c = 'a' },
@@ -729,7 +729,7 @@ test "Buffer: tagged union" {
 test "Array: stable sort preserves equal-key order" {
     const Row = struct { key: u8, seq: u8 };
 
-    var arr = Array(Row, 6).fromArray(.{
+    var arr: Array(Row, 6) = .fromArray(.{
         .{ .key = 2, .seq = 0 },
         .{ .key = 1, .seq = 1 },
         .{ .key = 2, .seq = 2 },

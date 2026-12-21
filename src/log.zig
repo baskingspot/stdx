@@ -1757,7 +1757,7 @@ test "eventfd wake delivers lines across a poll loop" {
     defer logger.deinit(testing.allocator);
 
     const count = 8;
-    const producer = try Thread.spawn(.{}, struct {
+    const producer: Thread = try .spawn(.{}, struct {
         fn run(l: *EventLog) void {
             for (0..count) |i| {
                 l.info(.worker, "tick", .{ .n = i });
@@ -1799,7 +1799,7 @@ test "futex wake parks a consumer thread until data or shutdown" {
     try logger.init(testing.allocator, testing.io, 16, .{ .sink = &sink, .level = .info });
     defer logger.deinit(testing.allocator);
 
-    const consumer = try Thread.spawn(.{}, struct {
+    const consumer: Thread = try .spawn(.{}, struct {
         fn run(l: *FutexLog) void {
             while (l.waitForData()) {
                 l.drain();
@@ -1838,7 +1838,7 @@ test "multithreaded producers emit valid JSON lines and account every drop" {
     try logger.init(testing.allocator, testing.io, 16, .{ .sink = &out.writer, .level = .info });
     defer logger.deinit(testing.allocator);
 
-    const consumer = try Thread.spawn(.{}, struct {
+    const consumer: Thread = try .spawn(.{}, struct {
         fn run(l: *HammerLog) void {
             while (l.waitForData()) {
                 l.drain();

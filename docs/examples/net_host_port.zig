@@ -12,7 +12,7 @@ test "split a config endpoint" {
     };
 
     for (cases) |case| {
-        const endpoint = try net.HostPort.parse(case.text, 53);
+        const endpoint: net.HostPort = try .parse(case.text, 53);
         try std.testing.expectEqualStrings(case.host, endpoint.host);
         try std.testing.expectEqual(case.port, endpoint.port);
     }

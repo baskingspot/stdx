@@ -21,7 +21,7 @@ test "merge shards, downsize, and roundtrip bytes" {
 
     // Serialize the raw bytes and restore with validation.
     const wire = shard_a.asBytes().*;
-    const restored = try Distinct.fromBytes(wire);
+    const restored: Distinct = try .fromBytes(wire);
     try std.testing.expectEqual(shard_a.estimate(), restored.estimate());
 
     // Downsize to a smaller precision without re-hashing inputs.

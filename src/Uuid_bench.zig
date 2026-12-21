@@ -11,7 +11,7 @@ pub fn benchmarkUuidV4(b: *testingx.B) !void {
     var sink: u8 = 0;
     defer b.keepAlive(sink);
     while (try b.loop()) {
-        const id = Uuid.v4();
+        const id: Uuid = .v4();
         sink +%= id.bytes[0];
     }
 }
@@ -23,13 +23,13 @@ pub fn benchmarkUuidParse(b: *testingx.B) !void {
     var sink: u8 = 0;
     defer b.keepAlive(sink);
     while (try b.loop()) {
-        const id = try Uuid.parse(hidden);
+        const id: Uuid = try .parse(hidden);
         sink +%= id.bytes[0];
     }
 }
 
 pub fn benchmarkUuidFormat(b: *testingx.B) !void {
-    const id = try Uuid.parse("01234567-89ab-cdef-0123-456789abcdef");
+    const id: Uuid = try .parse("01234567-89ab-cdef-0123-456789abcdef");
     var buffer: [36]u8 = undefined;
 
     var sink: usize = 0;

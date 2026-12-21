@@ -18,7 +18,7 @@ test "an error points at the source position" {
     try jsonc.scrubInPlace(&buffer, .{});
 
     var diagnostics: std.json.Diagnostics = .{};
-    var scanner = std.json.Scanner.initCompleteInput(std.testing.allocator, &buffer);
+    var scanner: std.json.Scanner = .initCompleteInput(std.testing.allocator, &buffer);
     defer scanner.deinit();
     scanner.enableDiagnostics(&diagnostics);
 
