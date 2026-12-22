@@ -19,6 +19,9 @@ const assert = std.debug.assert;
 const Io = std.Io;
 const testing = std.testing;
 
+/// A thread-safe once guard that needs no `Io`, in `sync.Once`.
+pub const Once = @import("sync.zig").Once;
+
 /// A single-threaded set-once value.
 pub fn Cell(comptime T: type) type {
     return struct {

@@ -159,6 +159,36 @@ pub fn getsockopt(fd: posix.socket_t, level: i32, optname: u32) SetSockOptError!
     };
 }
 
+/// Read `clock` into nanoseconds. Uses libc's `clock_gettime` when libc is
+/// linked, so a C `main` gets the vDSO on Linux; without libc, Linux falls
+/// back to the raw syscall. Returns 0 when the clock read fails.
+pub fn clockNs(clock: posix.CLOCK) i64 {
+    var ts: posix.timespec = undefined;
+    switch (builtin.os.tag) {
+        .linux => {
+            if (builtin.link_libc) {
+                if (std.c.clock_gettime(clock, &ts) != 0) return 0;
+            } else {
+                if (linux.errno(linux.clock_gettime(clock, &ts)) != .SUCCESS) return 0;
+            }
+        },
+        else => {
+            if (std.c.clock_gettime(clock, &ts) != 0) return 0;
+        },
+    }
+    return @as(i64, @intCast(ts.sec)) * std.time.ns_per_s + @as(i64, @intCast(ts.nsec));
+}
+
+/// The monotonic clock in nanoseconds, or 0 when the read fails.
+pub fn monotonicNs() i64 {
+    return clockNs(.MONOTONIC);
+}
+
+/// Wall-clock seconds since the Unix epoch, or 0 when the read fails.
+pub fn wallSec() i64 {
+    return @divFloor(clockNs(.REALTIME), std.time.ns_per_s);
+}
+
 pub const FillRandomError = error{RandomUnavailable};
 
 /// Fill `buf` from the operating system CSPRNG directly.
@@ -291,4 +321,15 @@ test fillRandom {
     try fillRandom(&b);
     try testing.expect(!mem.eql(u8, &a, &b));
     try fillRandom(&.{});
+}
+
+test clockNs {
+    const a = monotonicNs();
+    const b = monotonicNs();
+    try testing.expect(b >= a);
+    const now = wallSec();
+    try testing.expect(now > 1_000_000_000);
+    const clock = @import("time.zig");
+    const wall = @as(i64, @intCast(clock.now(.real).toSeconds()));
+    try testing.expect(@abs(now - wall) <= 2);
 }

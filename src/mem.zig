@@ -79,15 +79,6 @@ pub fn lastIndexOfNonZero(buf: []const u8) ?usize {
     return null;
 }
 
-/// Wipe `buf` through its last non-zero byte.
-///
-/// Trailing zero bytes are not written, so untouched pages of a lazily
-/// mapped buffer stay unfaulted. An empty or all-zero buffer does nothing.
-pub fn wipeNonZeroPrefix(buf: []u8) void {
-    if (buf.len == 0) return;
-    if (lastIndexOfNonZero(buf)) |last| crypto.secureZero(u8, buf[0 .. last + 1]);
-}
-
 test lastIndexOfNonZero {
     const Case = struct { buf: []const u8, expected: ?usize };
     const cases = [_]Case{
@@ -546,19 +537,4 @@ test tokenizeWords {
     var none = tokenizeWords(testNameByte, " $/ ");
     try testing.expectEqual(@as(?[]const u8, null), none.next());
     try testing.expectEqualStrings("", none.rest());
-}
-
-test wipeNonZeroPrefix {
-    var buf: [16]u8 = @splat(0);
-    buf[0] = 1;
-    buf[7] = 0xab;
-    wipeNonZeroPrefix(&buf);
-    for (buf) |byte| try testing.expectEqual(@as(u8, 0), byte);
-
-    var empty: [0]u8 = .{};
-    wipeNonZeroPrefix(&empty);
-
-    var zeros: [8]u8 = @splat(0);
-    wipeNonZeroPrefix(&zeros);
-    try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 0, 0, 0, 0 }, &zeros);
 }

@@ -20,8 +20,9 @@ const testing = std.testing;
 const builtin = @import("builtin");
 
 /// A non-reentrant mutex that blocks without an `Io`.
+// ast-grep-ignore: public-struct-field-default -- zero-init: `.{}` or a C static starts unlocked
 pub const Mutex = struct {
-    state: atomic.Value(State),
+    state: atomic.Value(State) = .init(.unlocked),
 
     pub const State = enum(u32) {
         unlocked,
@@ -29,7 +30,7 @@ pub const Mutex = struct {
         contended,
     };
 
-    pub const init: Mutex = .{ .state = .init(.unlocked) };
+    pub const init: Mutex = .{};
 
     /// Take the lock if it is free, without blocking.
     pub fn tryLock(self: *Mutex) bool {
@@ -124,19 +125,17 @@ pub const Mutex = struct {
 };
 
 /// Runs a void initializer at most once across threads, without an `Io`.
+// ast-grep-ignore: public-struct-field-default -- zero-init: `.{}` or a C static starts unrun
 pub const Once = struct {
-    mutex: Mutex,
-    state: atomic.Value(State),
+    mutex: Mutex = .{},
+    state: atomic.Value(State) = .init(.uninit),
 
     const State = enum(u8) {
         uninit,
         done,
     };
 
-    pub const init: Once = .{
-        .mutex = .init,
-        .state = .init(.uninit),
-    };
+    pub const init: Once = .{};
 
     /// Run `f` once, blocking later callers until the first completes.
     pub fn call(self: *Once, comptime f: fn () void) void {
@@ -168,7 +167,7 @@ pub const Once = struct {
 };
 
 test Mutex {
-    var mutex: Mutex = .init;
+    var mutex: Mutex = .{};
     try testing.expect(mutex.tryLock());
     try testing.expect(!mutex.tryLock());
     mutex.unlock();
@@ -180,7 +179,7 @@ test "Mutex excludes threads" {
     const Counter = struct {
         const Self = @This();
 
-        mutex: Mutex = .init,
+        mutex: Mutex = .{},
         count: u32 = 0,
 
         fn run(self: *Self) void {
@@ -205,7 +204,7 @@ test Once {
     const State = struct {
         const Self = @This();
 
-        once: Once = .init,
+        once: Once = .{},
         calls: atomic.Value(u32) = .init(0),
         value: atomic.Value(u32) = .init(0),
 

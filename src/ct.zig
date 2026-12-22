@@ -30,6 +30,8 @@ const mem = std.mem;
 const testing = std.testing;
 const builtin = @import("builtin");
 
+const memx = @import("mem.zig");
+
 /// The mask type for `T`: an integer for an integer, and the element type for
 /// an array, a slice, or a pointer to an array. All ones is true, zero false.
 pub fn Mask(comptime T: type) type {
@@ -865,4 +867,31 @@ test "memcheck" {
     try testing.expectEqual(allOnes(i64), signed_less);
     try testing.expectEqual(allOnes(u128), wide_less);
     try testing.expectEqual(@as(u128, 1 << 100), wide_entry);
+}
+
+/// Wipe `buf` through its last non-zero byte, then leave the trailing zero
+/// bytes alone.
+///
+/// A lazily mapped scratch or ring buffer has untouched zero pages that
+/// should not fault into RSS when the buffer is wiped before free. `buf` is
+/// a no-op when empty or all zero. This is secret erasure, not a constant-time
+/// primitive: the length of the non-zero prefix is not hidden.
+pub fn wipeNonZeroPrefix(buf: []u8) void {
+    if (buf.len == 0) return;
+    if (memx.lastIndexOfNonZero(buf)) |last| crypto.secureZero(u8, buf[0 .. last + 1]);
+}
+
+test wipeNonZeroPrefix {
+    var buf: [16]u8 = @splat(0);
+    buf[0] = 1;
+    buf[7] = 0xab;
+    wipeNonZeroPrefix(&buf);
+    for (buf) |byte| try testing.expectEqual(@as(u8, 0), byte);
+
+    var empty: [0]u8 = .{};
+    wipeNonZeroPrefix(&empty);
+
+    var zeros: [8]u8 = @splat(0);
+    wipeNonZeroPrefix(&zeros);
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 0, 0, 0, 0 }, &zeros);
 }

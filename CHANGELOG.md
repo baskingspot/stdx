@@ -7,9 +7,9 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
-- `sync`: `sync.Mutex`, a non-reentrant three-state lock without an `Io` (Linux `futex`, Darwin ulock, spin fallback), and `sync.Once`, a void initializer run at most once across threads. Both are for C-ABI libraries and threads that cannot carry an `Io`.
-- `posix.fillRandom`: one direct OS CSPRNG fill of a byte slice, returning `error.RandomUnavailable` on failure and keeping no per-thread generator, so a forked child cannot repeat its parent's bytes.
-- `mem.wipeNonZeroPrefix`: wipe a mutable buffer through its last non-zero byte with `std.crypto.secureZero`, leaving trailing zero bytes unwritten so untouched pages of a lazily mapped buffer stay unfaulted.
+- `sync`: `sync.Mutex`, a non-reentrant three-state lock without an `Io` (Linux `futex`, Darwin ulock, spin fallback), and `sync.Once` (also `once.Once`), a void initializer run at most once across threads. Both take `.{}` as a zero-initialized value and are for C-ABI libraries and threads that cannot carry an `Io`.
+- `posix.fillRandom`: one direct OS CSPRNG fill of a byte slice, returning `error.RandomUnavailable` on failure and keeping no per-thread generator, so a forked child cannot repeat its parent's bytes. `posix.monotonicNs`, `posix.wallSec`, and `posix.clockNs` read clocks without an `Io`; Linux uses libc `clock_gettime` when libc is linked and the raw syscall otherwise, and each returns 0 on failure.
+- `ct.wipeNonZeroPrefix`: wipe a mutable buffer through its last non-zero byte with `std.crypto.secureZero`, leaving trailing zero bytes unwritten so untouched pages of a lazily mapped buffer stay unfaulted.
 - `bech32`: Bech32 (BIP173) encoding and decoding without the 90-character limit, for checksummed key strings such as age recipients and identities. `encode` and `decode` convert bytes, `encodeWords` and `decodeWords` expose the 5-bit data part, the checksum covers the lowercase form, an all-uppercase or all-lowercase string decodes, and every function allocates nothing.
 - `base64.Codec.decodeExact`: decode canonical base64 that must encode exactly `N` bytes into a `[N]u8` by value. Any other size returns `error.InvalidLength`, including the `N - 1` and `N + 1` inputs that share a padded encoded length with `N`.
 
