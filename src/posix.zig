@@ -16,8 +16,10 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const mem = std.mem;
+const linux = std.os.linux;
 const posix = std.posix;
 const testing = std.testing;
+const builtin = @import("builtin");
 
 /// An optional POSIX descriptor in one four-byte word. `-1` is `.none`.
 /// Descriptor zero is a valid descriptor.
@@ -157,6 +159,41 @@ pub fn getsockopt(fd: posix.socket_t, level: i32, optname: u32) SetSockOptError!
     };
 }
 
+pub const FillRandomError = error{RandomUnavailable};
+
+/// Fill `buf` from the operating system CSPRNG directly.
+///
+/// Every call asks the kernel or libc source for fresh bytes; it does not
+/// keep a generator per thread, so a forked child cannot repeat bytes its
+/// parent produced. A source that cannot provide bytes returns
+/// `error.RandomUnavailable`. An empty buffer does nothing.
+pub fn fillRandom(buf: []u8) FillRandomError!void {
+    if (buf.len == 0) return;
+    switch (builtin.os.tag) {
+        .linux => {
+            var rest = buf;
+            while (rest.len != 0) {
+                const rc = linux.getrandom(rest.ptr, rest.len, 0);
+                switch (linux.errno(rc)) {
+                    .SUCCESS => {
+                        if (rc == 0) return error.RandomUnavailable;
+                        rest = rest[@intCast(rc)..];
+                    },
+                    .INTR => {},
+                    else => return error.RandomUnavailable,
+                }
+            }
+        },
+        else => {
+            if (comptime @TypeOf(std.c.arc4random_buf) != void) {
+                std.c.arc4random_buf(buf.ptr, buf.len);
+            } else {
+                return error.RandomUnavailable;
+            }
+        },
+    }
+}
+
 test OptionalFd {
     try testing.expectEqual(@as(usize, 4), @sizeOf(OptionalFd));
     try testing.expectEqual(@as(usize, 4), @alignOf(OptionalFd));
@@ -245,4 +282,13 @@ test getsockname {
     const client_local = try getsockname(client.socket.handle);
     try testing.expectEqualSlices(u8, &.{ 127, 0, 0, 1 }, &client_local.bytes);
     try testing.expect(client_local.port != port);
+}
+
+test fillRandom {
+    var a: [32]u8 = @splat(0);
+    var b: [32]u8 = @splat(0);
+    try fillRandom(&a);
+    try fillRandom(&b);
+    try testing.expect(!mem.eql(u8, &a, &b));
+    try fillRandom(&.{});
 }

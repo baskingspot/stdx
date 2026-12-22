@@ -11,10 +11,11 @@
 
 const std = @import("std");
 const math = std.math;
-const linux = std.os.linux;
 const DefaultCsprng = std.Random.DefaultCsprng;
 const testing = std.testing;
 const builtin = @import("builtin");
+
+const posixx = @import("posix.zig");
 
 comptime {
     switch (builtin.os.tag) {
@@ -56,29 +57,10 @@ pub fn fill(buffer: []u8) void {
 
 /// One draw from the platform's secure source, for the seed.
 fn secureFill(buffer: []u8) void {
-    switch (builtin.os.tag) {
-        // getrandom with no flags blocks until the pool is ready. Before
-        // Linux 5.6 a signal can interrupt that wait, and the call returns
-        // EINTR; it can also return a short count. Retry both, the way
-        // std's randomSecure does. Any other error means the process has no
-        // entropy source, which no fallback can repair.
-        .linux => {
-            var rest: []u8 = buffer;
-            while (rest.len != 0) {
-                const rc = linux.getrandom(rest.ptr, rest.len, 0);
-                switch (linux.errno(rc)) {
-                    .SUCCESS => rest = rest[@intCast(rc)..],
-                    .INTR => continue,
-                    else => |e| std.debug.panic(
-                        "stdx: getrandom failed with {t}; no secure entropy source",
-                        .{e},
-                    ),
-                }
-            }
-        },
-        .macos => std.c.arc4random_buf(buffer.ptr, buffer.len),
-        else => unreachable,
-    }
+    posixx.fillRandom(buffer) catch std.debug.panic(
+        "stdx: OS CSPRNG unavailable; no secure entropy source",
+        .{},
+    );
 }
 
 test fill {
