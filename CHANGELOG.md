@@ -5,6 +5,8 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
 ### Added
 
 - `sync`: `sync.Mutex`, a non-reentrant three-state lock without an `Io` (Linux `futex`, macOS ulock, spin fallback), and `sync.Once` (also `once.Once`), a void initializer run at most once across threads. Both take `.{}` as a zero-initialized value and are for C-ABI libraries and threads that cannot carry an `Io`.
