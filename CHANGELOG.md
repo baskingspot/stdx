@@ -7,7 +7,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
-- `sync`: `sync.Mutex`, a non-reentrant three-state lock without an `Io` (Linux `futex`, Darwin ulock, spin fallback), and `sync.Once` (also `once.Once`), a void initializer run at most once across threads. Both take `.{}` as a zero-initialized value and are for C-ABI libraries and threads that cannot carry an `Io`.
+- `sync`: `sync.Mutex`, a non-reentrant three-state lock without an `Io` (Linux `futex`, macOS ulock, spin fallback), and `sync.Once` (also `once.Once`), a void initializer run at most once across threads. Both take `.{}` as a zero-initialized value and are for C-ABI libraries and threads that cannot carry an `Io`.
 - `posix.fillRandom`: one direct OS CSPRNG fill of a byte slice, returning `error.RandomUnavailable` on failure and keeping no per-thread generator, so a forked child cannot repeat its parent's bytes. `posix.monotonicNs`, `posix.wallSec`, and `posix.clockNs` read clocks without an `Io`; Linux uses libc `clock_gettime` when libc is linked and the raw syscall otherwise, and each returns 0 on failure.
 - `ct.wipeNonZeroPrefix`: wipe a mutable buffer through its last non-zero byte with `std.crypto.secureZero`, leaving trailing zero bytes unwritten so untouched pages of a lazily mapped buffer stay unfaulted.
 - `bech32`: Bech32 (BIP173) encoding and decoding without the 90-character limit, for checksummed key strings such as age recipients and identities. `encode` and `decode` convert bytes, `encodeWords` and `decodeWords` expose the 5-bit data part, the checksum covers the lowercase form, an all-uppercase or all-lowercase string decodes, and every function allocates nothing.
@@ -15,7 +15,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
-- `utf8`: 16-byte ASCII checks and a scalar high-bit scan before the shift-DFA, so strings shorter than 32 bytes and ASCII tails skip the table path in `validate`, `validUpTo`, and `State.feed`.
+- `utf8`: 16-byte ASCII checks and a scalar high-bit scan before the shift-DFA, so ASCII strings shorter than 32 bytes and ASCII tails skip the table path in `validate`, `validUpTo`, and `State.feed`.
 
 ## [0.9.0] - 2026-12-14
 

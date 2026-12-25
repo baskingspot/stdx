@@ -57,3 +57,14 @@ test "the lengths are computable before the call" {
     try std.testing.expectEqual(@as(usize, 1), try base64.standard_no_pad.decodedLen("Zg"));
     try std.testing.expectEqual(@as(usize, 3), base64.standard.decodedUpperBound(4));
 }
+
+// `decodeExact` returns a fixed-size value and rejects a payload of any other
+// size.
+test "decodeExact returns a fixed-size value" {
+    const decoded = try base64.standard.decodeExact(3, "Zm9v");
+    try std.testing.expectEqualStrings("foo", &decoded);
+
+    // "Zg==" carries one byte, not three, though the encoded length matches.
+    try std.testing.expectError(error.InvalidLength, base64.standard.decodeExact(3, "Zg=="));
+    try std.testing.expectError(error.InvalidPadding, base64.standard.decodeExact(1, "Zh=="));
+}

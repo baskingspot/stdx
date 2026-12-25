@@ -334,8 +334,8 @@ const invalid: u8 = 0xFF;
 // is no run-time dispatch and no CPUID probe: a build for a CPU without the
 // features gets std's codec, and a build for one with them gets the kernel
 // for that CPU compiled in. A build for the x86-64 baseline gets nothing;
-// `-Dcpu=x86_64_v3` or a native build gets AVX2, and `x86_64_v4` or newer
-// gets AVX-512.
+// `-Dcpu=x86_64_v3` or a native build gets AVX2, and a target with
+// `avx512vbmi` gets AVX-512 VBMI.
 
 const Isa = enum { scalar, neon, avx2, avx512_vbmi };
 

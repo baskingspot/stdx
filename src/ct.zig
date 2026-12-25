@@ -873,9 +873,9 @@ test "memcheck" {
 /// bytes alone.
 ///
 /// A lazily mapped scratch or ring buffer has untouched zero pages that
-/// should not fault into RSS when the buffer is wiped before free. `buf` is
-/// a no-op when empty or all zero. This is secret erasure, not a constant-time
-/// primitive: the length of the non-zero prefix is not hidden.
+/// should not fault into RSS when the buffer is wiped before free. The wipe
+/// is a no-op when `buf` is empty or all zero. This is secret erasure, not a
+/// constant-time primitive: the length of the non-zero prefix is not hidden.
 pub fn wipeNonZeroPrefix(buf: []u8) void {
     if (buf.len == 0) return;
     if (memx.lastIndexOfNonZero(buf)) |last| crypto.secureZero(u8, buf[0 .. last + 1]);

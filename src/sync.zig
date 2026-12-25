@@ -3,7 +3,7 @@
 //! `std.Io.Mutex` blocks through the caller's `Io`, so a C-ABI library that
 //! cannot take an `Io` or start `Io.Threaded` has no mutex in std. `Mutex`
 //! is the three-state lock under `std.Io.Mutex` with the wait done directly:
-//! Linux `futex` and Darwin `__ulock_wait`/`__ulock_wake`, with a spin
+//! Linux `futex` and macOS `__ulock_wait`/`__ulock_wake`, with a spin
 //! fallback elsewhere.
 //!
 //! `Once` runs a void initializer once across threads. Its fast path is one
@@ -24,12 +24,17 @@ const builtin = @import("builtin");
 pub const Mutex = struct {
     state: atomic.Value(State) = .init(.unlocked),
 
+    /// The three states of the lock.
     pub const State = enum(u32) {
+        /// No thread holds the lock.
         unlocked,
+        /// Held, with no waiter to wake.
         locked_once,
+        /// Held, with a wake call on unlock.
         contended,
     };
 
+    /// The unlocked mutex.
     pub const init: Mutex = .{};
 
     /// Take the lock if it is free, without blocking.
@@ -135,6 +140,7 @@ pub const Once = struct {
         done,
     };
 
+    /// The unrun once guard.
     pub const init: Once = .{};
 
     /// Run `f` once, blocking later callers until the first completes.

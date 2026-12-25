@@ -12,6 +12,9 @@
 //! `setsockopt`/`getsockopt` decode errno over the raw calls, mapping EINVAL
 //! to `error.InvalidOptionValue` — std's own wrappers map it to `unreachable`,
 //! which no caller setting options from configuration can survive.
+//!
+//! `fillRandom` asks the OS source for fresh bytes with no per-thread state,
+//! and `clockNs`, `monotonicNs`, and `wallSec` read clocks without an `Io`.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -161,7 +164,8 @@ pub fn getsockopt(fd: posix.socket_t, level: i32, optname: u32) SetSockOptError!
 
 /// Read `clock` into nanoseconds. Uses libc's `clock_gettime` when libc is
 /// linked, so a C `main` gets the vDSO on Linux; without libc, Linux falls
-/// back to the raw syscall. Returns 0 when the clock read fails.
+/// back to the raw syscall. Other targets call libc's `clock_gettime`.
+/// Returns 0 when the clock read fails.
 pub fn clockNs(clock: posix.CLOCK) i64 {
     var ts: posix.timespec = undefined;
     switch (builtin.os.tag) {
@@ -189,7 +193,11 @@ pub fn wallSec() i64 {
     return @divFloor(clockNs(.REALTIME), std.time.ns_per_s);
 }
 
-pub const FillRandomError = error{RandomUnavailable};
+/// The errors `fillRandom` returns.
+pub const FillRandomError = error{
+    /// The platform has no usable OS source, or the source call failed.
+    RandomUnavailable,
+};
 
 /// Fill `buf` from the operating system CSPRNG directly.
 ///

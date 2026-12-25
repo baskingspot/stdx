@@ -17,17 +17,17 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [JSON with comments](#json-with-comments): `jsonc.parseFromSlice` reads a config file with `//` and `/* */` comments and trailing commas, and keeps every byte offset so `std.json` errors point at the right line and column in the source.
 - [String dispatch](#string-dispatch): `enums.Open` and `enums.Closed` turn a byte-string list into an enum for a `switch`. `stringToEnum` matches an existing enum with fixed-length compares.
 - [Prefix matching](#match-a-prefix): `prefix_map.Map` stores byte prefixes in a compressed radix tree and returns the longest match.
-- [Initialize once](#initialize-once): `once.Cell` and `once.Lazy` set a value at most once. The `Sync` variants share it across threads.
+- [Initialize once](#initialize-once): `once.Cell` and `once.Lazy` set a value at most once. The `Sync` variants share it across threads, and `sync.Once` and `sync.Mutex` need no `Io`.
 - [Sort](#sort): `sort.radix` is a stable integer radix sort, and `sort.nth`/`sort.select` find the k-th element without sorting the rest.
 - [Cache the recent](#cache-the-recent): `lru.String` and `lru.Auto` keep a fixed number of recent entries and evict the tail.
 - [Binary encoding](#binary-encoding): `wire.Writer` writes integers, enums, slices, and varints into caller-owned bytes, with the byte order fixed at comptime and a slot for a length or checksum written later; `wire.Reader` reads them back and can peek without consuming.
-- [Base64](#base64): the RFC 4648 codec at comptime: the four alphabets, exact lengths before the call, and a decode that is the validation. The kernels move a vector per instruction.
+- [Base64](#base64): the RFC 4648 codec at comptime: the four codecs, exact lengths before the call, `decodeExact` for a fixed-size value, and a decode that is the validation. The kernels move a vector per instruction.
 - [Base32](#base32): a Crockford base32 codec for fixed-shape machine tokens. The decode itself is the validation, and every spelling outside the lowercase alphabet fails.
 - [Bech32](#bech32): BIP173 checksummed key strings with no 90-character limit. `encodeWords` and `decodeWords` are the 5-bit data layer; `encode` and `decode` convert bytes.
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
 - [UUIDs](#uuids): `Uuid` generates version 4 and version 7 values, formats them, and parses the canonical text form.
-- [Constant-time masks](#constant-time-masks): comparisons answer a mask instead of a bool, `ct.mask` and `ct.signMask` build one from a bit, and `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump.
+- [Constant-time masks](#constant-time-masks): comparisons answer a mask instead of a bool, `ct.mask` and `ct.signMask` build one from a bit, `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump, and `ct.wipeNonZeroPrefix` erases a secret prefix without faulting untouched pages.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
@@ -109,7 +109,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`base32`](api/#stdx.base32)                                 | Crockford base32 codec for fixed-shape machine tokens: lowercase-only `encode` and `decode`, where the decode is the validation.                                                    |
 | [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `State` for input read in pieces.                                                                    |
-| [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four alphabets, `encode` and `decode` over caller-owned bytes, and vector kernels on aarch64.                                                                      |
+| [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four codecs, `encode` and `decode` over caller-owned bytes, `decodeExact` for a fixed-size value, and vector kernels on aarch64 and x86-64.                        |
 | [`bech32`](api/#stdx.bech32)                                 | BIP173 checksummed key strings: `encodeWords` and `decodeWords` over the 5-bit data part, `encode` and `decode` over bytes, and no 90-character limit.                              |
 | [`bit_set`](api/#stdx.bit_set)                               | Fixed-capacity bitsets. `Scratch` resets without clearing the dirty backing words.                                                                                                  |
 | [`bloom`](api/#stdx.bloom)                                   | Bloom filters with a fixed capacity.                                                                                                                                                |
@@ -677,7 +677,7 @@ Use it for route tables, layered configuration, or a set of byte prefixes. For e
 
 `set` returns `error.AlreadySet` when a value exists. `take` moves the value out of an unsync cell. A failed `getOrTryInit` leaves the cell empty, so a later call can try again. Do not copy a cell after use.
 
-`sync.Once` (also `once.Once`) is the same once guard without an `Io`: `call` and `callCtx` run a void initializer once and block other callers until it finishes. `sync.Mutex` is the matching non-reentrant three-state lock. Both wait on Linux `futex` and Darwin ulock, with a spin fallback elsewhere. Both accept `.{}` as a zero-initialized value, and a zero-filled C static is the same state. Use them in C-ABI code and threads that have no `Io`; use `once.SyncCell` and `once.SyncLazy` when an `Io` is available and the caller wants cancelable waits.
+`sync.Once` (also `once.Once`) is the same once guard without an `Io`. `call` and `callCtx` run a void initializer once and block other callers until it finishes, and `isDone` reports whether the initializer has completed. `sync.Mutex` is the matching non-reentrant three-state lock, and `tryLock` takes it without blocking. Both wait on Linux `futex` and macOS ulock, with a spin fallback elsewhere. Both accept `.{}` as a zero-initialized value, and a zero-filled C static is the same state. Use them in C-ABI code and threads that have no `Io`. Use `once.SyncCell` and `once.SyncLazy` when an `Io` is available and the caller wants cancelable waits.
 
 # Sort
 
@@ -759,15 +759,17 @@ The writer writes fixed-width integers, enums, packed structs, byte slices, slot
 
 # Base64
 
-`base64` encodes and decodes RFC 4648. std has a codec for the same format. This one keeps the same four alphabets and moves a vector per instruction where std moves a byte: on aarch64 the 3-in/4-out byte interleave is an addressing mode, and the alphabet is one table permute per 16 characters.
+`base64` encodes and decodes RFC 4648. std has a codec for the same format. This one keeps the same four codecs and moves a vector per instruction where std moves a byte: on aarch64 the 3-in/4-out byte interleave is an addressing mode, and the alphabet is one table permute per 16 characters.
 
-The kernel follows the build target. A build for aarch64 uses NEON. A build for x86-64 uses AVX2 when the target CPU has it, and AVX-512 VBMI when the target has that, which means `-Dcpu=x86_64_v3` or newer, or a native build. A build for the x86-64 baseline falls back to `std.base64`. There is no CPUID probe and no indirect call, so the binary carries one kernel and the target decides which.
+The kernel follows the build target. A build for aarch64 uses NEON. A build for x86-64 uses AVX2 when the target CPU has it, and AVX-512 VBMI when the target has that. In an LLVM build, `-Dcpu=x86_64_v3` or a native target gets AVX2, and a native target on a CPU with `avx512vbmi` gets AVX-512 VBMI. A build for the x86-64 baseline falls back to `std.base64`. An x86-64 Debug build takes Zig's self-hosted backend by default, which cannot assemble a vector register operand, so that build falls back to `std.base64` too. Set `use_llvm = true` on the build step to keep the kernels in a Debug build. There is no CPUID probe and no indirect call, so the binary carries one kernel and the target decides which.
 
-The codec is a comptime value: `standard`, `standard_no_pad`, `url_safe`, and `url_safe_no_pad`. Each one carries its alphabet and its pad character into the type, so a lookup table the kernel indexes is a constant in the binary. Pass it as the first argument, or call it through the constant.
+The codec is a comptime value: `standard`, `standard_no_pad`, `url_safe`, and `url_safe_no_pad`. Each one carries its alphabet and its pad character into the type, so a lookup table the kernel indexes is a constant in the binary. Call `encode`, `decode`, or `decodeExact` through the constant, or build a codec of your own with `Codec(alphabet, pad_char)`.
 
-Both directions write into storage the caller owns and return the slice they wrote. `encode` needs `encodedLen(n)` bytes. `decode` needs `decodedLen(source)` bytes and writes its own length back, because padding changes it.
+`encode` and `decode` write into storage the caller owns and return the slice they wrote. `encode` needs `encodedLen(n)` bytes. `decode` needs `decodedLen(source)` bytes and writes its own length back, because padding changes it.
 
 A decode that returns bytes has validated them. A byte outside the alphabet is `error.InvalidCharacter`. A length that cannot be base64, a pad character in the wrong place, and a nonzero unused low bit in a partial group are all `error.InvalidPadding`. A destination that is too small is `error.NoSpaceLeft`.
+
+`decodeExact(N, source)` decodes canonical base64 that must encode exactly `N` bytes and returns a `[N]u8` by value. A source length other than `encodedLen(N)` returns `error.InvalidLength`, including the `N - 1` and `N + 1` byte inputs that share a padded encoded length with `N`. Malformed input returns `error.InvalidCharacter` or `error.InvalidPadding`, like `decode`.
 
 The codec does not skip whitespace or decode a stream. A format that wraps its base64 across lines unwraps it first.
 
@@ -793,11 +795,11 @@ The wire form is lowercase only. `encode` emits the lowercase Crockford alphabet
 
 `bech32` implements BIP173 without the 90-character limit. The data part is a run of 5-bit values, and the six-character BCH checksum covers the HRP and those values. Typed keys use it: an age recipient starts with `age1`, an age identity with `AGE-SECRET-KEY-1`, and a typo fails the checksum before any crypto reads the key.
 
-The 5-bit data part is the primitive. `encodeWords` takes one value in 0..31 per byte, and `decodeWords` returns the values as written. The HRP names the key type, and the last `1` in the string separates it from the data.
+The 5-bit data part is the primitive. `encodeWords` takes one value in 0..31 per byte, and `decodeWords` returns the values as written. `decodeWords` checks the checksum and does not apply the byte padding rule, so use `decode` for a byte payload. The HRP names the key type, and the last `1` in the string separates it from the data.
 
-`encode` and `decode` are the byte form. They convert between bytes and 5-bit groups with the BIP173 padding rule: the final group is at most four bits and its padding bits are zero. A nonzero pad byte or more than four padding bits is `error.InvalidPadding`. The byte form is what an age key uses.
+`encode` and `decode` are the byte form. They convert between bytes and 5-bit groups with the BIP173 padding rule: the final group is at most four bits and its padding bits are zero. `error.InvalidPadding` marks nonzero padding bits or more than four padding bits. The byte form is what an age key uses.
 
-Every function writes into buffers the caller owns and allocates nothing. The output follows the case of the HRP: a lowercase HRP writes lowercase, and an uppercase HRP writes uppercase, which is how an age identity stays uppercase. The checksum always covers the lowercase form. A decoder accepts an all-lowercase or an all-uppercase string and returns `error.MixedCase` for a mix. `error.InvalidHrp` marks an empty HRP or a byte outside the printable US-ASCII range 33..126. `error.MissingSeparator` marks a string with no `1`. `error.InvalidCharacter` marks a data character outside the alphabet. `error.InvalidLength` marks a data part shorter than the six checksum characters. `error.InvalidChecksum` marks a checksum that does not match.
+Every function writes into buffers the caller owns and allocates nothing. The output follows the case of the HRP: a lowercase HRP writes lowercase, and an uppercase HRP writes uppercase, which is how an age identity stays uppercase. The checksum always covers the lowercase form. A decoder accepts an all-lowercase or an all-uppercase string and returns `error.MixedCase` for a mix. `error.InvalidHrp` marks an empty HRP or a byte outside the printable US-ASCII range 33..126. `error.MissingSeparator` marks a string with no `1`. `error.InvalidCharacter` marks a data character outside the alphabet. `error.InvalidLength` marks a data part shorter than the six checksum characters. `error.InvalidChecksum` marks a checksum that does not match. A value above 31 passed to `encodeWords` is `error.InvalidValue`, and a destination that is too small is `error.NoSpaceLeft`.
 
 There is no length cap on the HRP or the data part. `encodedLen(hrp_len, data_len)` and `encodedWordsLen(hrp_len, word_len)` give the output size. `decodedUpperBound(source_len)` gives a buffer size that holds any decoded byte payload of that string length.
 
@@ -819,11 +821,11 @@ There is no length cap on the HRP or the data part. `encodedLen(hrp_len, data_le
 {{ load_data(path="examples/utf8_validate.zig", format="plain") | trim_end }}
 ```
 
-The benchmark rows in `src/utf8_bench.zig` put `validUpTo` ahead of `std.unicode.utf8ValidateSlice` on both shapes: 1.5 times the rate over ASCII and twice the rate over text with no ASCII in it, on a Neoverse-V3.
+The benchmark rows in `src/utf8_bench.zig` put `validUpTo` ahead of `std.unicode.utf8ValidateSlice` on both shapes: about 1.8 times the rate over ASCII and 2.5 times its rate over text with no ASCII in it, on a Neoverse-V3.
 
 ## Carry the state across chunks
 
-`utf8.State` holds one byte between calls. `feed` returns the number of bytes it consumed. A result below the length of the chunk means a byte does not extend a well-formed sequence, and the state stays failed. `complete` reports whether everything fed so far ends on a character boundary.
+`utf8.State` holds the position in a UTF-8 sequence between calls. `feed` returns the number of bytes it consumed. A result below the length of the chunk means a byte does not extend a well-formed sequence, and the state stays failed. `complete` reports whether everything fed so far ends on a character boundary.
 
 The state survives a chunk that ends inside a codepoint. A message read in pieces is checked as it arrives. No buffer holds the half of a codepoint, and no byte is checked twice.
 
@@ -918,9 +920,9 @@ An `Ip4` is four bytes with no padding. It works as a key in the hash containers
 
 `posix.setsockopt` and `posix.getsockopt` set and read a one-`c_int` socket option on a raw fd. Both decode errno to named errors. `error.InvalidOptionValue` is EINVAL. std's own `posix.setsockopt` maps EINVAL to `unreachable`, so a bad option value from configuration has no error path. The stdx wrapper returns `error.InvalidOptionValue` instead. `posix.getsockname` and `posix.getpeername` return the local and peer `net.Ip4Address` of a socket, with no caller-supplied `sockaddr` buffer.
 
-`posix.fillRandom(buf)` fills a slice from the operating system CSPRNG directly, one kernel or libc call per fill, and returns `error.RandomUnavailable` on failure. It keeps no per-thread generator, so a forked child cannot repeat bytes its parent produced. Use `random.fill` for the no-error, no-syscall path when the process does not fork after seeding.
+`posix.fillRandom(buf)` fills a slice from the operating system CSPRNG directly and returns `error.RandomUnavailable` on failure. It asks the kernel or libc for fresh bytes on every call, so a forked child cannot repeat bytes its parent produced. Use `random.fill` for the no-error, no-syscall path when the process does not fork after seeding.
 
-`posix.monotonicNs()` and `posix.wallSec()` read the monotonic clock in nanoseconds and the wall clock in seconds, and `posix.clockNs(clock)` takes any `posix.CLOCK`. Each returns 0 when the clock read fails. On Linux they call libc's `clock_gettime` when libc is linked, so a C `main` gets the vDSO, and the raw syscall otherwise.
+`posix.monotonicNs()` and `posix.wallSec()` read the monotonic clock in nanoseconds and the wall clock in seconds, and `posix.clockNs(clock)` takes any `posix.CLOCK`. Each returns 0 when the clock read fails. On Linux they call libc's `clock_gettime` when libc is linked, so a C `main` gets the vDSO, and the raw syscall otherwise. Other targets call libc's `clock_gettime`.
 
 ## Know the limits
 
@@ -1310,7 +1312,7 @@ A scan for a name in a script is not a scan for a substring. `source_env` is not
 
 ## Random bytes
 
-`random.fill` writes secure random bytes with no `Io` value and no error. Each thread owns a ChaCha generator, seeded on its first call from the platform's secure source: `getrandom` on Linux, `arc4random_buf` on macOS. Later calls take no syscall and no lock. A failed seed panics, because no fallback keeps the guarantee. The generator is not reseeded after a fork, so a process that forks after random use should use `posix.fillRandom` instead.
+`random.fill` writes secure random bytes with no `Io` value and no error. Each thread owns a ChaCha generator, seeded on its first call from the platform's secure source: `getrandom` on Linux, `arc4random_buf` on macOS. Later calls take no syscall and no lock. A failed seed panics, because no fallback keeps the guarantee. The generator is not reseeded after a fork, so a process that forks after random use uses `posix.fillRandom` instead.
 
 The module compiles on Linux and macOS only.
 

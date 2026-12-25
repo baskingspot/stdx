@@ -139,9 +139,10 @@ pub fn encodeWords(dest: []u8, hrp: []const u8, words: []const u8) Error![]u8 {
     return encodeImpl(.words, dest, hrp, words);
 }
 
-/// Decode `source` into its HRP and 5-bit data values, without the checksum.
-/// `hrp_dest` receives the HRP and `words_dest` receives one value in 0..31
-/// per byte. The returned slices borrow the destination buffers.
+/// Decode `source` into its HRP and 5-bit data values. The checksum is
+/// checked and left out of the returned data. `hrp_dest` receives the HRP and
+/// `words_dest` receives one value in 0..31 per byte. The returned slices
+/// borrow the destination buffers.
 ///
 /// The 5-bit values are returned as written. This layer does not check the
 /// byte padding rule; use `decode` for a byte payload.
