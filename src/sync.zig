@@ -16,6 +16,8 @@
 
 const std = @import("std");
 const atomic = std.atomic;
+const c = std.c;
+const linux = std.os.linux;
 const testing = std.testing;
 const builtin = @import("builtin");
 
@@ -58,6 +60,13 @@ pub const Mutex = struct {
             @branchHint(.likely);
             return;
         };
+        self.lockSlow(initial);
+    }
+
+    // Outlined so the fast path stays small enough to inline at each call
+    // site.
+    noinline fn lockSlow(self: *Mutex, initial: State) void {
+        @branchHint(.cold);
         if (initial == .contended) self.wait(.contended);
         while (self.state.swap(.contended, .acquire) != .unlocked) {
             self.wait(.contended);
@@ -71,7 +80,7 @@ pub const Mutex = struct {
             .unlocked => unreachable,
             .locked_once => {},
             .contended => {
-                @branchHint(.unlikely);
+                @branchHint(.cold);
                 self.wake();
             },
         }
@@ -80,7 +89,7 @@ pub const Mutex = struct {
     fn wait(self: *Mutex, expected: State) void {
         switch (builtin.os.tag) {
             .linux => {
-                _ = std.os.linux.futex(
+                _ = linux.futex(
                     &self.state.raw,
                     .{ .cmd = .WAIT, .private = true },
                     @backingInt(expected),
@@ -90,11 +99,11 @@ pub const Mutex = struct {
                 );
             },
             .macos => {
-                const flags: std.c.UL = .{
+                const flags: c.UL = .{
                     .op = .COMPARE_AND_WAIT,
                     .NO_ERRNO = true,
                 };
-                _ = std.c.__ulock_wait(
+                _ = c.__ulock_wait(
                     flags,
                     &self.state.raw,
                     @as(u64, @backingInt(expected)),
@@ -105,10 +114,11 @@ pub const Mutex = struct {
         }
     }
 
-    fn wake(self: *Mutex) void {
+    noinline fn wake(self: *Mutex) void {
+        @branchHint(.cold);
         switch (builtin.os.tag) {
             .linux => {
-                _ = std.os.linux.futex(
+                _ = linux.futex(
                     &self.state.raw,
                     .{ .cmd = .WAKE, .private = true },
                     1,
@@ -118,11 +128,11 @@ pub const Mutex = struct {
                 );
             },
             .macos => {
-                const flags: std.c.UL = .{
+                const flags: c.UL = .{
                     .op = .COMPARE_AND_WAIT,
                     .NO_ERRNO = true,
                 };
-                _ = std.c.__ulock_wake(flags, &self.state.raw, 0);
+                _ = c.__ulock_wake(flags, &self.state.raw, 0);
             },
             else => {},
         }
@@ -158,7 +168,21 @@ pub const Once = struct {
         ctx: anytype,
         comptime f: fn (@TypeOf(ctx)) void,
     ) void {
-        if (self.state.load(.acquire) == .done) return;
+        if (self.state.load(.acquire) == .done) {
+            @branchHint(.likely);
+            return;
+        }
+        self.callSlow(ctx, f);
+    }
+
+    // Outlined so the fast path stays small enough to inline at each call
+    // site.
+    noinline fn callSlow(
+        self: *Once,
+        ctx: anytype,
+        comptime f: fn (@TypeOf(ctx)) void,
+    ) void {
+        @branchHint(.cold);
         self.mutex.lock();
         defer self.mutex.unlock();
         if (self.state.load(.monotonic) == .done) return;
