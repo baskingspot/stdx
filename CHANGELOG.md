@@ -5,6 +5,8 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
 ### Added
 
 - `sentinel`: `sentinel.Optional(T, sentinel)` packs an optional `T` into `T`'s own representation. The type keeps `T`'s size and alignment, stores the sentinel in `raw`, and exposes it through `none`, `init`, and `get`. Floats compare by bit pattern, so a NaN sentinel matches itself; zero-sized types and untagged unions are compile errors.
