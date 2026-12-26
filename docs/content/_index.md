@@ -1205,7 +1205,7 @@ A `Palette` holds the `enabled` flag. `paint(w, style, text)` writes an opening 
 
 The `auto` choice applies the inputs in order. A non-empty `NO_COLOR` disables color. A `CLICOLOR_FORCE` value other than empty or `0` enables it. `TERM=dumb` disables it. Any other input leaves the decision to the terminal status.
 
-`Choice.parse` accepts `auto`, `always`, and `never`, and returns `error.InvalidValue` for any other text. `Palette.detect` applies the rule to a live process. It tests the given `Io.File` with `isTty`, reads the three variables through `environment.get`, and returns the resolved `Palette`. The `environment` value is any value with a `get` method that returns `?[]const u8`, such as a `std.process.Environ.Map`.
+`Choice.parse` accepts `auto`, `always`, and `never`, and returns `error.InvalidValue` for any other text. `Palette.detect` applies the rule to a live process. It tests the given `Io.File` with `isTty`, reads the three variables from a `*const std.process.Environ.Map`, and returns the resolved `Palette`. A program passes the `environ_map` from `std.process.Init` and calls it once at startup.
 
 ```zig
 {{ load_data(path="examples/term_color.zig", format="plain") | trim_end }}

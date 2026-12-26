@@ -5,10 +5,12 @@
 //! `Style` is the small SGR palette and its escapes. `resolve` is the color
 //! decision as a pure function over a `Choice`, whether the output is a
 //! terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` values.
-//! `Palette.detect` reads those from an `Io.File` and an environment lookup.
+//! `Palette.detect` reads those from an `Io.File` and a
+//! `std.process.Environ.Map`.
 
 const std = @import("std");
 const Io = std.Io;
+const mem = std.mem;
 const testing = std.testing;
 
 /// The SGR reset sequence written after a styled run.
@@ -84,10 +86,10 @@ pub fn resolve(
                 if (value.len > 0) break :blk false;
             }
             if (clicolor_force) |value| {
-                if (value.len > 0 and !std.mem.eql(u8, value, "0")) break :blk true;
+                if (value.len > 0 and !mem.eql(u8, value, "0")) break :blk true;
             }
             if (term) |value| {
-                if (std.mem.eql(u8, value, "dumb")) break :blk false;
+                if (mem.eql(u8, value, "dumb")) break :blk false;
             }
             break :blk tty;
         },
@@ -132,20 +134,22 @@ pub const Palette = struct {
 
     /// Resolve a palette for a live process: `choice` against whether
     /// `file` is a terminal and the `NO_COLOR`, `CLICOLOR_FORCE`, and
-    /// `TERM` values from `environment`.
-    ///
-    /// `environment` is any value with
-    /// `pub fn get(self, name: []const u8) ?[]const u8`, such as a
-    /// `std.process.Environ.Map`. A terminal-status failure counts as not a
+    /// `TERM` values from `env`, such as the `environ_map` from
+    /// `std.process.Init`. A terminal-status failure counts as not a
     /// terminal.
-    pub fn detect(choice: Choice, io: Io, file: Io.File, environment: anytype) Palette {
+    pub fn detect(
+        choice: Choice,
+        io: Io,
+        file: Io.File,
+        env: *const std.process.Environ.Map,
+    ) Palette {
         const tty = file.isTty(io) catch false;
         return .{ .enabled = resolve(
             choice,
             tty,
-            environment.get("NO_COLOR"),
-            environment.get("CLICOLOR_FORCE"),
-            environment.get("TERM"),
+            env.get("NO_COLOR"),
+            env.get("CLICOLOR_FORCE"),
+            env.get("TERM"),
         ) };
     }
 };
@@ -229,22 +233,17 @@ test Choice {
     try testing.expectError(error.InvalidValue, Choice.parse(""));
 }
 
-test "Palette.detect reads the environment lookup" {
-    const Environment = struct {
-        const Self = @This();
-
-        pub fn get(_: Self, name: []const u8) ?[]const u8 {
-            if (std.mem.eql(u8, name, "CLICOLOR_FORCE")) return "1";
-            return null;
-        }
-    };
+test "Palette.detect reads the environment map" {
+    var m: std.process.Environ.Map = .init(testing.allocator);
+    defer m.deinit();
+    try m.put("CLICOLOR_FORCE", "1");
 
     // CLICOLOR_FORCE=1 enables color whether or not the test output is a
     // terminal.
-    const forced: Palette = .detect(.auto, testing.io, .stdout(), Environment{});
+    const forced: Palette = .detect(.auto, testing.io, .stdout(), &m);
     try testing.expect(forced.enabled);
 
     // An explicit choice ignores the environment.
-    const never: Palette = .detect(.never, testing.io, .stdout(), Environment{});
+    const never: Palette = .detect(.never, testing.io, .stdout(), &m);
     try testing.expect(!never.enabled);
 }
