@@ -37,7 +37,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Timers](https://baskingspot.dev/stdx/#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](https://baskingspot.dev/stdx/#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
 - [Terminal color](https://baskingspot.dev/stdx/#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
-- [Small modules](https://baskingspot.dev/stdx/#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools and bump arena, fixed-size byte values, secure random, and buffered stdio.
+- [Small modules](https://baskingspot.dev/stdx/#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools and bump arena, fixed-size byte values, sentinel-packed optionals, secure random, and buffered stdio.
 
 `ct` is not a proof. It does not defend cache timing, speculation, instructions whose latency depends on an operand value, or division and modulo on secrets. Its table read is for a table that fits in one or two cache lines. The type system does not stop a branch on a mask, so every `ct.declassify` or `ct.declassifyValue` call is the review point.
 

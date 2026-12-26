@@ -43,6 +43,7 @@ pub const posix = @import("posix.zig");
 pub const prefix_map = @import("prefix_map.zig");
 pub const priority_queue = @import("priority_queue.zig");
 pub const random = @import("random.zig");
+pub const sentinel = @import("sentinel.zig");
 pub const set = @import("set.zig");
 pub const shell = @import("shell.zig");
 pub const slot = @import("slot.zig");

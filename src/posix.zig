@@ -6,8 +6,9 @@
 //! data paths); code holding an `Io.net.Socket` should prefer the typed APIs
 //! instead.
 //!
-//! `OptionalFd` packs an absent descriptor into `-1`, avoiding the tag and
-//! padding of Zig's optional descriptor. It carries no ownership or close policy.
+//! `OptionalFd` is `sentinel.Optional(posix.fd_t, -1)`: an absent descriptor
+//! is `-1`, in the same four bytes without the tag and padding of Zig's
+//! optional. It carries no ownership or close policy.
 //!
 //! `setsockopt`/`getsockopt` decode errno over the raw calls, mapping EINVAL
 //! to `error.InvalidOptionValue` — std's own wrappers map it to `unreachable`,
@@ -17,37 +18,22 @@
 //! and `clockNs`, `monotonicNs`, and `wallSec` read clocks without an `Io`.
 
 const std = @import("std");
+const c = std.c;
 const assert = std.debug.assert;
+const Io = std.Io;
+const net = Io.net;
 const mem = std.mem;
 const linux = std.os.linux;
 const posix = std.posix;
 const testing = std.testing;
 const builtin = @import("builtin");
 
-/// An optional POSIX descriptor in one four-byte word. `-1` is `.none`.
-/// Descriptor zero is a valid descriptor.
-pub const OptionalFd = struct {
-    fd: posix.fd_t,
+const sentinel = @import("sentinel.zig");
 
-    pub const none: OptionalFd = .{ .fd = -1 };
-
-    /// Encode a descriptor, or `.none` from null. This does not duplicate the
-    /// descriptor. The supplied descriptor must be nonnegative.
-    pub fn init(fd: ?posix.fd_t) OptionalFd {
-        const descriptor = fd orelse return .none;
-        assert(descriptor >= 0);
-        return .{ .fd = descriptor };
-    }
-
-    /// Return the descriptor, or null for `.none`.
-    pub inline fn get(self: OptionalFd) ?posix.fd_t {
-        if (self.fd == -1) return null;
-        assert(self.fd >= 0);
-        return self.fd;
-    }
-};
-const Io = std.Io;
-const net = Io.net;
+/// An optional POSIX descriptor in one four-byte word: `-1` is `.none`, and
+/// descriptor zero is a valid descriptor. The value carries no ownership or
+/// close policy; it does not duplicate the descriptor.
+pub const OptionalFd = sentinel.Optional(posix.fd_t, -1);
 
 pub const GetSockNameError =
     posix.GetSockNameError ||
@@ -171,13 +157,13 @@ pub fn clockNs(clock: posix.CLOCK) i64 {
     switch (builtin.os.tag) {
         .linux => {
             if (builtin.link_libc) {
-                if (std.c.clock_gettime(clock, &ts) != 0) return 0;
+                if (c.clock_gettime(clock, &ts) != 0) return 0;
             } else {
                 if (linux.errno(linux.clock_gettime(clock, &ts)) != .SUCCESS) return 0;
             }
         },
         else => {
-            if (std.c.clock_gettime(clock, &ts) != 0) return 0;
+            if (c.clock_gettime(clock, &ts) != 0) return 0;
         },
     }
     return @as(i64, @intCast(ts.sec)) * std.time.ns_per_s + @as(i64, @intCast(ts.nsec));
@@ -223,23 +209,12 @@ pub fn fillRandom(buf: []u8) FillRandomError!void {
             }
         },
         else => {
-            if (comptime @TypeOf(std.c.arc4random_buf) != void) {
-                std.c.arc4random_buf(buf.ptr, buf.len);
+            if (comptime @TypeOf(c.arc4random_buf) != void) {
+                c.arc4random_buf(buf.ptr, buf.len);
             } else {
                 return error.RandomUnavailable;
             }
         },
-    }
-}
-
-test OptionalFd {
-    try testing.expectEqual(@as(usize, 4), @sizeOf(OptionalFd));
-    try testing.expectEqual(@as(usize, 4), @alignOf(OptionalFd));
-    try testing.expectEqual(@as(?posix.fd_t, null), OptionalFd.none.get());
-
-    for ([_]posix.fd_t{ 0, 1, std.math.maxInt(posix.fd_t) }) |descriptor| {
-        const stored: OptionalFd = .init(descriptor);
-        try testing.expectEqual(descriptor, stored.get().?);
     }
 }
 

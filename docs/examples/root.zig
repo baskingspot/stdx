@@ -64,6 +64,7 @@ pub const parsing_leading_zeros = @import("parsing_leading_zeros.zig");
 pub const prefix_map_routes = @import("prefix_map_routes.zig");
 pub const probabilistic_shared_hash = @import("probabilistic_shared_hash.zig");
 pub const random_token = @import("random_token.zig");
+pub const sentinel_optional = @import("sentinel_optional.zig");
 pub const shell_quote = @import("shell_quote.zig");
 pub const slot_pool = @import("slot_pool.zig");
 pub const sort_radix = @import("sort_radix.zig");

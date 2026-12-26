@@ -7,7 +7,12 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
+- `sentinel`: `sentinel.Optional(T, sentinel)` packs an optional `T` into `T`'s own representation. The type keeps `T`'s size and alignment, stores the sentinel in `raw`, and exposes it through `none`, `init`, and `get`. Floats compare by bit pattern, so a NaN sentinel matches itself; zero-sized types and untagged unions are compile errors.
 - `term`: ANSI SGR styling and the color decision. `Style` is the escape palette, `Palette` writes styled text when `enabled`, `resolve` applies `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and the terminal status under a `Choice`, and `Palette.detect` reads the variables and terminal status. `log`'s logfmt format takes its escape codes from `term.Style`.
+
+### Changed
+
+- `posix.OptionalFd`: now `sentinel.Optional(posix.fd_t, -1)`. The raw field moved from `.fd` to `.raw`; `none`, `init`, and `get` are unchanged.
 
 ### Fixed
 

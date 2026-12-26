@@ -32,7 +32,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
 - [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
-- [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, secure random, and buffered stdio.
+- [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, sentinel-packed optionals, secure random, and buffered stdio.
 
 This guide explains how to choose modules and combine them. The [API reference](api/) documents every symbol.
 
@@ -140,6 +140,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`prefix_map`](api/#stdx.prefix_map)                         | A compressed radix tree for exact and longest-prefix lookups.                                                                                                                       |
 | [`priority_queue`](api/#stdx.priority_queue)                 | A priority queue with a fixed capacity.                                                                                                                                             |
 | [`random`](api/#stdx.random)                                 | Secure random bytes without an `Io` value.                                                                                                                                          |
+| [`sentinel`](api/#stdx.sentinel)                             | An optional `T` whose absent value is a sentinel stored in `T` itself, keeping `T`'s size and alignment.                                                                            |
 | [`set`](api/#stdx.set)                                       | A set with set algebra: bounded, or growing through an allocator.                                                                                                                   |
 | [`shell`](api/#stdx.shell)                                   | Shell text in both directions: `quote` writes one word for POSIX `sh`, bash and zsh, or fish, and `expand` substitutes `$name` and `${name}` through a caller-supplied lookup.      |
 | [`slot`](api/#stdx.slot)                                     | A fixed-capacity pool over caller-owned entries, with intrusive links and acquisition-order iteration.                                                                              |
@@ -1326,6 +1327,18 @@ The module also adds vectorized scans. `findScalarLast` walks backwards and `fin
 
 ```zig
 {{ load_data(path="examples/mem_secret.zig", format="plain") | trim_end }}
+```
+
+## Encode an optional with a sentinel
+
+`sentinel.Optional(T, sentinel)` is an optional `T` that stores the absent state in `T` itself. The type keeps the size and alignment of `T`, where `?T` adds a tag and padding for types such as `u32` or `i32`. `posix.OptionalFd` is `sentinel.Optional(posix.fd_t, -1)`.
+
+The sentinel must be a value the program never stores. `none` is the absent value, `init(value)` maps `null` to `.none`, and `get` returns the stored value or `null`. A present value equal to the sentinel trips an assert in debug and safe builds. A fast build stores it, and `get` reads it as `null`.
+
+Scalars, arrays, structs, tagged unions, and vectors compare against the sentinel. Floats compare by bit pattern, so a NaN sentinel matches itself. A zero-sized type and an untagged union are compile errors.
+
+```zig
+{{ load_data(path="examples/sentinel_optional.zig", format="plain") | trim_end }}
 ```
 
 ## Find a name in text
