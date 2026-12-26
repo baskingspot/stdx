@@ -45,6 +45,7 @@ const builtin = @import("builtin");
 
 const jsonx = @import("json.zig");
 const slot_ring = @import("slot_ring.zig");
+const term = @import("term.zig");
 const timex = @import("time.zig");
 
 const tracks_init = builtin.mode.runtimeSafety() or builtin.is_test;
@@ -1066,26 +1067,20 @@ fn writeEnumTag(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
     try w.print("{d}", .{@backingInt(value)});
 }
 
-// ANSI color codes for the logfmt dev format.
+// The logfmt dev format takes its ANSI codes from `term.Style`.
 const ansi = struct {
-    const reset = "\x1b[0m";
-    const bold = "\x1b[1m";
-    const dim = "\x1b[2m";
-    const red = "\x1b[31m";
-    const bold_red = "\x1b[1;31m";
-    const green = "\x1b[32m";
-    const yellow = "\x1b[33m";
-    const cyan = "\x1b[36m";
-    const magenta = "\x1b[35m";
+    const reset = term.reset;
+    const bold = term.Style.bold.escape();
+    const dim = term.Style.dim.escape();
 
-    fn levelColor(comptime level: Level) []const u8 {
+    fn levelColor(comptime level: Level) term.Style {
         return switch (level) {
-            .panic => bold_red,
-            .@"error" => red,
-            .warn => yellow,
-            .info => green,
-            .debug => cyan,
-            .trace => magenta,
+            .panic => .bold_red,
+            .@"error" => .red,
+            .warn => .yellow,
+            .info => .green,
+            .debug => .cyan,
+            .trace => .magenta,
         };
     }
 };
@@ -1112,7 +1107,7 @@ fn serializeLogfmt(
     });
 
     // Colored level abbreviation.
-    try w.writeAll(comptime ansi.levelColor(level) ++ level.abbrev() ++ ansi.reset);
+    try w.writeAll(comptime ansi.levelColor(level).escape() ++ level.abbrev() ++ ansi.reset);
 
     if (scope) |s| {
         try w.writeAll(" " ++ ansi.dim ++ "scope=" ++ ansi.reset ++ @tagName(s));

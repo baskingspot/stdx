@@ -5,6 +5,10 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `term`: ANSI SGR styling and the color decision. `Style` is the escape palette, `Palette` writes styled text when `enabled`, `resolve` applies `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and the terminal status under a `Choice`, and `Palette.detect` reads the variables and terminal status. `log`'s logfmt format takes its escape codes from `term.Style`.
+
 ### Fixed
 
 - `static_map`: a `String` or `Custom` table with more than a few dozen entries now compiles, instead of failing at comptime on the 1000-branch evaluation quota.

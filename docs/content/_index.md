@@ -31,6 +31,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
+- [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
 - [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, secure random, and buffered stdio.
 
 This guide explains how to choose modules and combine them. The [API reference](api/) documents every symbol.
@@ -148,6 +149,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`stdio`](api/#stdx.stdio)                                   | Buffered stderr and stdout streams that never return an error.                                                                                                                      |
 | [`swiss`](api/#stdx.swiss)                                   | Resizable Swiss-table hash maps.                                                                                                                                                    |
 | [`sync`](api/#stdx.sync)                                     | A futex `Mutex` and `Once` that need no `Io`, for C-ABI libraries and threads outside `Io.Threaded`.                                                                                |
+| [`term`](api/#stdx.term)                                     | ANSI SGR styling and the color decision: a `Palette` with one flag, `Style` escapes, and `resolve` over the choice, the terminal, and three environment variables.                  |
 | [`time`](api/#stdx.time)                                     | Compact time values, clock reads without an `Io` value, a cached clock, RFC 3339 formatting, and a log rate limiter.                                                                |
 | [`timers`](api/#stdx.timers)                                 | A caller-driven set of timers over `Io.Timestamp`: arm and stop entries by handle, fire callbacks, and repeat on a period.                                                          |
 | [`ultraloglog`](api/#stdx.ultraloglog)                       | UltraLogLog sketches for approximate distinct counts, with Optimal FGRA estimation, lossless merging, and downsizing.                                                               |
@@ -1181,6 +1183,32 @@ Call `init` before you log or start threads, and call `deinit` only after every 
 ```
 
 Drop to `slot_ring.Mpsc` directly when you need `.drop_oldest`, custom binary payloads, or a format that `log` does not emit.
+
+# Terminal color
+
+`term` writes ANSI SGR escape sequences around text and decides when to write them. A `Palette` carries one `enabled` flag, so tests construct a palette directly and every write site reads the same decision. The module covers text attributes and foreground colors. It does not move the cursor, lay out columns, or read the terminal size.
+
+## Style a run
+
+`Style` names the palette: `plain`, `bold`, `dim`, `red`, `green`, `yellow`, `cyan`, `magenta`, and `bold_red`. `escape` returns the opening SGR sequence for a style. `term.reset` is the closing sequence.
+
+A `Palette` holds the `enabled` flag. `paint(w, style, text)` writes an opening sequence, the text, and a reset. `begin` and `end` hold one style across several writes, such as a dim label before a value. A disabled palette and the `plain` style write no escape bytes. `Palette.init` is disabled.
+
+```zig
+{{ load_data(path="examples/term_style.zig", format="plain") | trim_end }}
+```
+
+## Decide whether color is on
+
+`resolve` is the color decision as a pure function. It takes a `Choice`, whether the output file is a terminal, and the values of `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM`. `always` enables color and `never` disables it, with no other input considered.
+
+The `auto` choice applies the inputs in order. A non-empty `NO_COLOR` disables color. A `CLICOLOR_FORCE` value other than empty or `0` enables it. `TERM=dumb` disables it. Any other input leaves the decision to the terminal status.
+
+`Choice.parse` accepts `auto`, `always`, and `never`, and returns `error.InvalidValue` for any other text. `Palette.detect` applies the rule to a live process. It tests the given `Io.File` with `isTty`, reads the three variables through `environment.get`, and returns the resolved `Palette`. The `environment` value is any value with a `get` method that returns `?[]const u8`, such as a `std.process.Environ.Map`.
+
+```zig
+{{ load_data(path="examples/term_color.zig", format="plain") | trim_end }}
+```
 
 # Small modules
 
