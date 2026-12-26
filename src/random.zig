@@ -10,12 +10,14 @@
 //! thread-local state, and no RNG state is shared to steal.
 
 const std = @import("std");
+const panic = std.debug.panic;
 const math = std.math;
+const mem = std.mem;
 const DefaultCsprng = std.Random.DefaultCsprng;
 const testing = std.testing;
 const builtin = @import("builtin");
 
-const posixx = @import("posix.zig");
+const posix = @import("posix.zig");
 
 comptime {
     switch (builtin.os.tag) {
@@ -47,17 +49,47 @@ threadlocal var csprng: Csprng = .uninitialized;
 /// isolation.
 pub fn fill(buffer: []u8) void {
     if (!csprng.isInitialized()) {
-        @branchHint(.unlikely);
-        var seed: [DefaultCsprng.secret_seed_length]u8 = undefined;
-        secureFill(&seed);
-        csprng.rng = .init(seed);
+        @branchHint(.cold);
+        seedSlow();
     }
-    csprng.rng.fill(buffer);
+    if (!fillCurrentBlock(&csprng.rng, buffer)) {
+        @branchHint(.cold);
+        fillSlow(&csprng.rng, buffer);
+    }
+}
+
+// `DefaultCsprng` is ChaCha: its state holds the 32-byte key followed by
+// the 480 bytes of output the stream left for `fill`. The in-block copy is
+// the fast path; a refill stays out of line in `fillSlow`.
+const key_length = DefaultCsprng.secret_seed_length;
+
+inline fn fillCurrentBlock(rng: *DefaultCsprng, buffer: []u8) bool {
+    const bytes = rng.state[key_length..];
+    const offset = rng.offset;
+    if (buffer.len > bytes.len - offset) return false;
+    @memcpy(buffer, bytes[offset..][0..buffer.len]);
+    @memset(bytes[offset..][0..buffer.len], 0);
+    rng.offset = offset + buffer.len;
+    return true;
+}
+
+noinline fn fillSlow(rng: *DefaultCsprng, buffer: []u8) void {
+    @branchHint(.cold);
+    rng.fill(buffer);
+}
+
+// Outlined so the fast path stays small: seeding reads the OS, builds the
+// ChaCha state, and copies it into thread-local storage.
+noinline fn seedSlow() void {
+    @branchHint(.cold);
+    var seed: [key_length]u8 = undefined;
+    secureFill(&seed);
+    csprng.rng = .init(seed);
 }
 
 /// One draw from the platform's secure source, for the seed.
 fn secureFill(buffer: []u8) void {
-    posixx.fillRandom(buffer) catch std.debug.panic(
+    posix.fillRandom(buffer) catch panic(
         "stdx: OS CSPRNG unavailable; no secure entropy source",
         .{},
     );
@@ -71,7 +103,7 @@ test fill {
     fill(&a);
     try testing.expect(csprng.isInitialized());
     fill(&b);
-    try testing.expect(!std.mem.eql(u8, &a, &b));
+    try testing.expect(!mem.eql(u8, &a, &b));
 
     // Zero-length fills are fine: the generator runs, nothing writes.
     fill(&.{});
@@ -79,5 +111,18 @@ test fill {
     // Larger than one ChaCha block, to exercise the multi-block path.
     var big: [256]u8 = @splat(0);
     fill(&big);
-    try testing.expect(!std.mem.eql(u8, big[0..64], big[64..128]));
+    try testing.expect(!mem.eql(u8, big[0..64], big[64..128]));
+}
+
+test "the in-block fast path matches ChaCha fill" {
+    var ours: DefaultCsprng = .init(@splat(0x5a));
+    var reference: DefaultCsprng = .init(@splat(0x5a));
+    const sizes = [_]usize{ 0, 1, 31, 64, 100, 479, 480, 481, 1024, 17, 512, 7 };
+    for (sizes) |len| {
+        var a: [1024]u8 = undefined;
+        var b: [1024]u8 = undefined;
+        if (!fillCurrentBlock(&ours, a[0..len])) fillSlow(&ours, a[0..len]);
+        reference.fill(b[0..len]);
+        try testing.expectEqualSlices(u8, b[0..len], a[0..len]);
+    }
 }

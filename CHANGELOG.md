@@ -12,6 +12,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
+- `random`: `fill` copies from the current ChaCha block on an inline fast path, with seeding and refills in `noinline` cold helpers. A 32-byte fill measures 9 ns/op, down from 11 ns/op.
 - `sync`: the uncontended `Mutex.lock`, `Mutex.unlock`, and `Once.callCtx` paths stay in the caller, and the contended path lives in a `noinline` cold helper. A completed `Once` call is one acquire load and branch.
 - `posix.OptionalFd`: now `sentinel.Optional(posix.fd_t, -1)`. The raw field moved from `.fd` to `.raw`; `none`, `init`, and `get` are unchanged.
 
