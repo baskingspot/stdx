@@ -36,6 +36,7 @@ const slot_ring = @import("slot_ring_bench.zig");
 const sort = @import("sort_bench.zig");
 const static_map = @import("static_map_bench.zig");
 const swiss = @import("swiss/bench.zig");
+const sync = @import("sync_bench.zig");
 const time = @import("time_bench.zig");
 const ultraloglog = @import("ultraloglog_bench.zig");
 const utf8 = @import("utf8_bench.zig");
@@ -74,6 +75,7 @@ pub fn benchmarkMain(b: *testingx.B) !void {
     try b.addMod(sort);
     try b.addMod(static_map);
     try b.addMod(swiss);
+    try b.addMod(sync);
     try b.addMod(time);
     try b.addMod(ultraloglog);
     try b.addMod(utf8);
