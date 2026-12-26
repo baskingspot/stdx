@@ -13,6 +13,7 @@
 const std = @import("std");
 const mem = std.mem;
 const Allocator = mem.Allocator;
+const sort = std.sort;
 
 const stdx = @import("stdx");
 const btree = stdx.btree;
@@ -281,7 +282,7 @@ pub fn benchmarkSortedU64GetHit(b: *testingx.B) !void {
     const keys = try b.allocator.alloc(u64, entry_count);
     defer b.allocator.free(keys);
     for (keys, 0..) |*key, i| key.* = keyAt(i);
-    mem.sort(u64, keys, {}, std.sort.asc(u64));
+    mem.sort(u64, keys, {}, sort.asc(u64));
     for (0..probe_count) |i| {
         hit_keys[i] = keys[i * (entry_count / probe_count)];
     }
@@ -299,7 +300,7 @@ pub fn benchmarkSortedU64GetMiss(b: *testingx.B) !void {
     const keys = try b.allocator.alloc(u64, entry_count);
     defer b.allocator.free(keys);
     for (keys, 0..) |*key, i| key.* = keyAt(i);
-    mem.sort(u64, keys, {}, std.sort.asc(u64));
+    mem.sort(u64, keys, {}, sort.asc(u64));
     for (0..probe_count) |i| {
         hit_keys[i] = keys[i * (entry_count / probe_count)];
     }

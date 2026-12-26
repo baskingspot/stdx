@@ -20,7 +20,9 @@
 //! `unite` and `subtract`, and call the other three on the smaller set.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const sort = std.sort;
 const testing = std.testing;
 
 const map_mod = @import("bounded_array_hash_map.zig");
@@ -620,14 +622,14 @@ fn expectSameContents(bounded: *Auto(u32, 16), growing: *Growing.Auto(u32)) !voi
     var bounded_keys: [16]u32 = undefined;
     const bounded_len = bounded.count();
     @memcpy(bounded_keys[0..bounded_len], bounded.keys());
-    std.mem.sort(u32, bounded_keys[0..bounded_len], {}, std.sort.asc(u32));
+    mem.sort(u32, bounded_keys[0..bounded_len], {}, sort.asc(u32));
 
     var growing_keys: [16]u32 = undefined;
     var len: usize = 0;
     var it = growing.keys();
     while (it.next()) |key| : (len += 1) growing_keys[len] = key;
     try testing.expectEqual(bounded_len, len);
-    std.mem.sort(u32, growing_keys[0..len], {}, std.sort.asc(u32));
+    mem.sort(u32, growing_keys[0..len], {}, sort.asc(u32));
 
     try testing.expectEqualSlices(u32, bounded_keys[0..bounded_len], growing_keys[0..len]);
 }

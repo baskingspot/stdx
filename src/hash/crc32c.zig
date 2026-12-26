@@ -32,6 +32,7 @@
 
 const std = @import("std");
 const mem = std.mem;
+const Target = std.Target;
 const testing = std.testing;
 const builtin = @import("builtin");
 
@@ -75,9 +76,9 @@ const Selection = enum { table, aarch64, x86_64 };
 /// implies.
 const selection: Selection = blk: {
     if (builtin.cpu.arch == .aarch64) {
-        if (std.Target.aarch64.featureSetHas(builtin.cpu.features, .crc)) break :blk .aarch64;
+        if (Target.aarch64.featureSetHas(builtin.cpu.features, .crc)) break :blk .aarch64;
     } else if (builtin.cpu.arch == .x86_64) {
-        if (std.Target.x86.featureSetHas(builtin.cpu.features, .crc32)) break :blk .x86_64;
+        if (Target.x86.featureSetHas(builtin.cpu.features, .crc32)) break :blk .x86_64;
     }
     break :blk .table;
 };
@@ -408,12 +409,12 @@ fn expectKernels(expected: u32, bytes: []const u8) !void {
     try testing.expectEqual(expected, hash(bytes));
     try testing.expectEqual(expected, kernelDigest(table, bytes));
     if (comptime builtin.cpu.arch == .aarch64) {
-        if (comptime std.Target.aarch64.featureSetHas(builtin.cpu.features, .crc)) {
+        if (comptime Target.aarch64.featureSetHas(builtin.cpu.features, .crc)) {
             try testing.expectEqual(expected, kernelDigest(aarch64, bytes));
         }
     }
     if (comptime builtin.cpu.arch == .x86_64) {
-        if (comptime std.Target.x86.featureSetHas(builtin.cpu.features, .crc32)) {
+        if (comptime Target.x86.featureSetHas(builtin.cpu.features, .crc32)) {
             try testing.expectEqual(expected, kernelDigest(x86_64, bytes));
         }
     }
@@ -509,13 +510,13 @@ test "append continues a digest" {
 test "the kernel follows the target" {
     const select = struct {
         fn expected(
-            comptime arch: std.Target.Cpu.Arch,
-            comptime features: std.Target.Cpu.Feature.Set,
+            comptime arch: Target.Cpu.Arch,
+            comptime features: Target.Cpu.Feature.Set,
         ) Selection {
             if (arch == .aarch64) {
-                if (std.Target.aarch64.featureSetHas(features, .crc)) return .aarch64;
+                if (Target.aarch64.featureSetHas(features, .crc)) return .aarch64;
             } else if (arch == .x86_64) {
-                if (std.Target.x86.featureSetHas(features, .crc32)) return .x86_64;
+                if (Target.x86.featureSetHas(features, .crc32)) return .x86_64;
             }
             return .table;
         }

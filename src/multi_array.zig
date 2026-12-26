@@ -14,6 +14,7 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
+const Type = std.lang.Type;
 const mem = std.mem;
 const meta = std.meta;
 const testing = std.testing;
@@ -28,7 +29,7 @@ fn Element(comptime T: type) type {
             const Self = @This();
 
             pub const Bare = Bare: {
-                const Attrs = std.builtin.Type.Union.FieldAttributes;
+                const Attrs = Type.Union.FieldAttributes;
                 const count = u.field_names.len;
                 var field_names: [count][]const u8 = undefined;
                 var field_types: [count]type = undefined;
@@ -76,7 +77,7 @@ fn Element(comptime T: type) type {
 /// `[length]FieldType` field per element field, in an `.auto` layout struct
 /// so the compiler picks field order and padding.
 fn Storage(comptime T: type, comptime length: comptime_int) type {
-    const Attrs = std.builtin.Type.Struct.FieldAttributes;
+    const Attrs = Type.Struct.FieldAttributes;
     const info = @typeInfo(Element(T)).@"struct";
     const count = comptime info.field_names.len;
     var field_names: [count][]const u8 = undefined;

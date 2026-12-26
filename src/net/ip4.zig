@@ -16,7 +16,7 @@
 //! `THIRD_PARTY.md`. The leading-zero check is ours: upstream does not
 //! reject `01.2.3.4`.
 
-const std = @import("std");
+const mem = @import("std").mem;
 
 /// Parses a canonical dotted quad and returns its octets in address order.
 /// Returns null for anything else, so the caller keeps the std parser's
@@ -108,10 +108,10 @@ pub fn parseFast(text: []const u8) ?[4]u8 {
     // `address` is little-endian lanes; write them explicitly so the result
     // is [first, second, third, fourth] on a big-endian host too.
     var out: [4]u8 = undefined;
-    std.mem.writeInt(u32, &out, address, .little);
+    mem.writeInt(u32, &out, address, .little);
     return out;
 }
 
 inline fn load32(text: []const u8, offset: usize) u32 {
-    return std.mem.readInt(u32, text[offset..][0..4], .little);
+    return mem.readInt(u32, text[offset..][0..4], .little);
 }

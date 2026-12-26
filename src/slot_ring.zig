@@ -122,7 +122,8 @@ const comptimePrint = std.fmt.comptimePrint;
 const heap = std.heap;
 const Io = std.Io;
 const math = std.math;
-const Allocator = std.mem.Allocator;
+const mem = std.mem;
+const Allocator = mem.Allocator;
 const linux = std.os.linux;
 const testing = std.testing;
 const Thread = std.Thread;
@@ -1305,13 +1306,13 @@ fn hammerMessage(id: usize, i: usize, pos: u64, len: usize, buf: []u8) []const u
 /// is a torn or stale payload: panic.
 fn expectHammerPayload(msg: []const u8, num_producers: usize, per_producer: usize) HammerId {
     if (msg.len == 0 or msg[0] != 'p') @panic("hammer payload is torn: no prefix");
-    const m = std.mem.findScalarPos(u8, msg, 1, 'm') orelse
+    const m = mem.findScalarPos(u8, msg, 1, 'm') orelse
         @panic("hammer payload is torn: no index");
-    const l = std.mem.findScalarPos(u8, msg, m + 1, 'l') orelse
+    const l = mem.findScalarPos(u8, msg, m + 1, 'l') orelse
         @panic("hammer payload is torn: no length");
-    const s = std.mem.findScalarPos(u8, msg, l + 1, 's') orelse
+    const s = mem.findScalarPos(u8, msg, l + 1, 's') orelse
         @panic("hammer payload is torn: no position");
-    const bang = std.mem.findScalarPos(u8, msg, s + 1, '!') orelse
+    const bang = mem.findScalarPos(u8, msg, s + 1, '!') orelse
         @panic("hammer payload is torn: no terminator");
     const id = std.fmt.parseInt(usize, msg[1..m], 10) catch
         @panic("hammer payload is torn: producer id");
@@ -1327,7 +1328,7 @@ fn expectHammerPayload(msg: []const u8, num_producers: usize, per_producer: usiz
     if (len > hammer_payload_size) @panic("hammer payload is torn: length above the payload");
     var expected_buf: [hammer_payload_size]u8 = undefined;
     const expected = hammerMessage(id, i, pos, len, &expected_buf);
-    if (!std.mem.eql(u8, expected, msg)) {
+    if (!mem.eql(u8, expected, msg)) {
         @panic("hammer payload does not match its committed bytes");
     }
     return .{ .id = id, .i = i, .len = len, .pos = pos };
@@ -1599,7 +1600,7 @@ test "wrap reuses slots across laps" {
         for (0..4) |i| {
             const msg = ring.read(base + i) orelse return error.NotCommitted;
             var expect_buf: [16]u8 = undefined;
-            const expect = try std.mem.print(&expect_buf, "r{d}s{d}", .{ round, i });
+            const expect = try mem.print(&expect_buf, "r{d}s{d}", .{ round, i });
             try testing.expectEqualStrings(expect, msg.payload);
             msg.release();
         }
@@ -1977,7 +1978,7 @@ test "contended claims keep payloads distinct" {
             var read_pos: u64 = 0;
             while (self.ring.waitForData(read_pos)) {
                 const msg = self.ring.read(read_pos).?;
-                const m = std.mem.findScalar(u8, msg.payload, 'm') orelse
+                const m = mem.findScalar(u8, msg.payload, 'm') orelse
                     @panic("malformed message");
                 const id = std.fmt.parseInt(usize, msg.payload[1..m], 10) catch
                     @panic("malformed producer id");
@@ -2350,7 +2351,7 @@ test "drop_oldest: contended claims keep payloads distinct" {
         const Parsed = struct { id: usize, i: usize };
 
         fn parse(payload: []const u8) ?Parsed {
-            const m = std.mem.findScalar(u8, payload, 'm') orelse return null;
+            const m = mem.findScalar(u8, payload, 'm') orelse return null;
             const id = std.fmt.parseInt(usize, payload[1..m], 10) catch return null;
             const i = std.fmt.parseInt(usize, payload[m + 1 ..], 10) catch return null;
             if (id >= num_producers or i >= per_producer) return null;
@@ -2827,7 +2828,7 @@ test "futex waiter blocked behind an uncommitted claim is freed by its commit" {
             var read_pos: u64 = 0;
             while (self.ring.waitForData(read_pos)) {
                 const msg = self.ring.read(read_pos).?;
-                if (!std.mem.eql(u8, msg.payload, "freed")) @panic("wrong payload");
+                if (!mem.eql(u8, msg.payload, "freed")) @panic("wrong payload");
                 _ = self.received.fetchAdd(1, .monotonic);
                 msg.release();
                 read_pos += 1;
@@ -3083,7 +3084,7 @@ test "eventfd: disarmed commits land in the ring without a poke" {
 
     for (0..3) |i| {
         var expect_buf: [8]u8 = undefined;
-        const expect = try std.mem.print(&expect_buf, "m{d}", .{i});
+        const expect = try mem.print(&expect_buf, "m{d}", .{i});
         const msg = try expectRead(&ring, i);
         try testing.expectEqualStrings(expect, msg.payload);
         msg.release();

@@ -186,7 +186,7 @@ fn accumulate64(
 fn finish(
     comptime T: type,
     comptime Magnitude: type,
-    comptime int_info: std.builtin.Type.Int,
+    comptime int_info: std.lang.Type.Int,
     magnitude: Magnitude,
     negative: bool,
     comptime overflow: Overflow,

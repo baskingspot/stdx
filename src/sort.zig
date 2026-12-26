@@ -14,6 +14,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 const math = std.math;
 const mem = std.mem;
+const sort = std.sort;
 const testing = std.testing;
 
 pub const RadixError = error{NoSpaceLeft};
@@ -183,7 +184,7 @@ fn expectSorted(comptime T: type, actual: []const T, expected: []const T) !void 
 
 fn sortedCopy(comptime T: type, allocator: mem.Allocator, items: []const T) ![]T {
     const copy = try allocator.dupe(T, items);
-    mem.sort(T, copy, {}, std.sort.asc(T));
+    mem.sort(T, copy, {}, sort.asc(T));
     return copy;
 }
 
@@ -211,7 +212,7 @@ fn testRadix(comptime T: type) !void {
     try expectSorted(T, values, expected);
 
     // Sorted and reverse input, plus duplicates.
-    mem.sort(T, values, {}, std.sort.asc(T));
+    mem.sort(T, values, {}, sort.asc(T));
     try radix(T, values, scratch);
     try expectSorted(T, values, expected);
 
@@ -284,13 +285,13 @@ test "select and nth match a sorted copy" {
     defer allocator.free(work);
     for (0..values.len) |n| {
         @memcpy(work, values);
-        nth(u32, work, n, {}, std.sort.asc(u32));
+        nth(u32, work, n, {}, sort.asc(u32));
         try testing.expectEqual(expected[n], work[n]);
         for (work[0..n]) |v| try testing.expect(v <= work[n]);
         for (work[n + 1 ..]) |v| try testing.expect(v >= work[n]);
 
         @memcpy(work, values);
-        try testing.expectEqual(expected[n], select(u32, work, n, {}, std.sort.asc(u32)));
+        try testing.expectEqual(expected[n], select(u32, work, n, {}, sort.asc(u32)));
     }
 
     // A non-default comparator.
@@ -302,6 +303,6 @@ test "select and nth match a sorted copy" {
 
 test "nth handles one element" {
     var one = [_]u32{7};
-    nth(u32, &one, 0, {}, std.sort.asc(u32));
+    nth(u32, &one, 0, {}, sort.asc(u32));
     try testing.expectEqual(@as(u32, 7), one[0]);
 }

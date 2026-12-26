@@ -33,6 +33,8 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
+const mem = std.mem;
+const Target = std.Target;
 const testing = std.testing;
 const builtin = @import("builtin");
 
@@ -149,7 +151,7 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
             var i = done;
             var o = done / 3 * 4;
             while (i + 3 <= source.len) : (i += 3) {
-                const bits = std.mem.readInt(u24, source[i..][0..3], .big);
+                const bits = mem.readInt(u24, source[i..][0..3], .big);
                 dest[o + 0] = alphabet[bits >> 18];
                 dest[o + 1] = alphabet[(bits >> 12) & 0x3F];
                 dest[o + 2] = alphabet[(bits >> 6) & 0x3F];
@@ -352,9 +354,9 @@ const isa: Isa = blk: {
         const features = builtin.cpu.features;
         // VBMI is what the AVX-512 kernels need: `vpermb` for both
         // directions and `vpermt2b` for the 128-entry decode table.
-        const vbmi: [4]std.Target.x86.Feature = .{ .avx512f, .avx512bw, .avx512vl, .avx512vbmi };
-        if (std.Target.x86.featureSetHasAll(features, vbmi)) break :blk .avx512_vbmi;
-        if (std.Target.x86.featureSetHas(features, .avx2)) break :blk .avx2;
+        const vbmi: [4]Target.x86.Feature = .{ .avx512f, .avx512bw, .avx512vl, .avx512vbmi };
+        if (Target.x86.featureSetHasAll(features, vbmi)) break :blk .avx512_vbmi;
+        if (Target.x86.featureSetHas(features, .avx2)) break :blk .avx2;
     }
     break :blk .scalar;
 };
@@ -1026,7 +1028,7 @@ test "encode: RFC 4648 vectors" {
     for (cases) |case| {
         try testing.expectEqualStrings(case.encoded, standard.encode(&buffer, case.plain));
         try testing.expectEqualStrings(case.encoded, url_safe.encode(&buffer, case.plain));
-        const unpadded = std.mem.trimEnd(u8, case.encoded, "=");
+        const unpadded = mem.trimEnd(u8, case.encoded, "=");
         try testing.expectEqualStrings(unpadded, standard_no_pad.encode(&buffer, case.plain));
         try testing.expectEqualStrings(unpadded, url_safe_no_pad.encode(&buffer, case.plain));
     }
@@ -1294,15 +1296,15 @@ fn modelAvx512Decode(chars: [64]u8) ![48]u8 {
 test "the kernel follows the target" {
     const select = struct {
         fn expected(
-            comptime arch: std.Target.Cpu.Arch,
-            comptime features: std.Target.Cpu.Feature.Set,
+            comptime arch: Target.Cpu.Arch,
+            comptime features: Target.Cpu.Feature.Set,
         ) Isa {
             if (arch == .aarch64) return .neon;
             if (arch == .x86_64 and builtin.zig_backend == .stage2_llvm) {
-                const vbmi: [4]std.Target.x86.Feature =
+                const vbmi: [4]Target.x86.Feature =
                     .{ .avx512f, .avx512bw, .avx512vl, .avx512vbmi };
-                if (std.Target.x86.featureSetHasAll(features, vbmi)) return .avx512_vbmi;
-                if (std.Target.x86.featureSetHas(features, .avx2)) return .avx2;
+                if (Target.x86.featureSetHasAll(features, vbmi)) return .avx512_vbmi;
+                if (Target.x86.featureSetHas(features, .avx2)) return .avx2;
             }
             return .scalar;
         }

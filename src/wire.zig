@@ -42,6 +42,8 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const Io = std.Io;
+const lang = std.lang;
+const math = std.math;
 const mem = std.mem;
 const readInt = mem.readInt;
 const writeInt = mem.writeInt;
@@ -93,7 +95,7 @@ fn encodeLeb128(comptime T: type, out: []u8, value: T) usize {
 
         const last = if (info.signedness == .signed)
             (rest == 0 and payload & 0x40 == 0) or
-                (rest == std.math.maxInt(U) and payload & 0x40 != 0)
+                (rest == math.maxInt(U) and payload & 0x40 != 0)
         else
             rest == 0;
 
@@ -109,7 +111,7 @@ fn encodeLeb128(comptime T: type, out: []u8, value: T) usize {
 /// The byte order is a comptime parameter, so `Writer(.big)` and
 /// `Writer(.little)` are different types and each fixed-width store compiles
 /// to its own code. The byte slices and reserved slots are order-agnostic.
-pub fn Writer(comptime endian: std.builtin.Endian) type {
+pub fn Writer(comptime endian: lang.Endian) type {
     return struct {
         const Self = @This();
 
@@ -343,7 +345,7 @@ pub fn Writer(comptime endian: std.builtin.Endian) type {
 ///
 /// A failed read never moves the cursor, so a framer can restore its start and
 /// retry once more bytes arrive.
-pub fn Reader(comptime endian: std.builtin.Endian) type {
+pub fn Reader(comptime endian: lang.Endian) type {
     return struct {
         const Self = @This();
 
@@ -667,8 +669,8 @@ test Writer {
     const Big = Writer(.big);
     const Little = Writer(.little);
 
-    try testing.expectEqual(std.builtin.Endian.big, Big.byte_order);
-    try testing.expectEqual(std.builtin.Endian.little, Little.byte_order);
+    try testing.expectEqual(lang.Endian.big, Big.byte_order);
+    try testing.expectEqual(lang.Endian.little, Little.byte_order);
 
     var storage: [64]u8 = undefined;
     var writer: Big = .init(&storage);
@@ -804,8 +806,8 @@ test Reader {
     const Big = Reader(.big);
     const Little = Reader(.little);
 
-    try testing.expectEqual(std.builtin.Endian.big, Big.byte_order);
-    try testing.expectEqual(std.builtin.Endian.little, Little.byte_order);
+    try testing.expectEqual(lang.Endian.big, Big.byte_order);
+    try testing.expectEqual(lang.Endian.little, Little.byte_order);
 
     const bytes = [_]u8{
         0xab,
@@ -1075,7 +1077,7 @@ test "append LEB128" {
     // Every width encodes in at most `leb128MaxBytes`, and signed values round
     // trip through their own decoder.
     inline for (.{ u8, u16, u24, u32, u48, u64, u128 }) |U| {
-        const max = std.math.maxInt(U);
+        const max = math.maxInt(U);
         for ([_]U{ 0, 1, max / 2, max - 1, max }) |value| {
             var bytes: [leb128MaxBytes(U)]u8 = undefined;
             var w: Big = .init(&bytes);
@@ -1101,8 +1103,8 @@ test "append LEB128" {
     }
 
     inline for (.{ i8, i16, i24, i32, i48, i64, i128 }) |I| {
-        const min = std.math.minInt(I);
-        const max = std.math.maxInt(I);
+        const min = math.minInt(I);
+        const max = math.maxInt(I);
         for ([_]I{ 0, 1, -1, -2, min, min + 1, max - 1, max }) |value| {
             var bytes: [leb128MaxBytes(I)]u8 = undefined;
             var w: Big = .init(&bytes);
@@ -1137,7 +1139,7 @@ test "read LEB128" {
     // wire reads what std.Io writes and std.Io reads what wire writes, for
     // every width and both signnesses.
     inline for (.{ u8, u16, u24, u32, u48, u64, u128 }) |U| {
-        const max = std.math.maxInt(U);
+        const max = math.maxInt(U);
         for ([_]U{ 0, 1, max / 2, max - 1, max }) |value| {
             var io_storage: [leb128MaxBytes(U)]u8 = undefined;
             var io_writer = Io.Writer.fixed(&io_storage);
@@ -1156,8 +1158,8 @@ test "read LEB128" {
     }
 
     inline for (.{ i8, i16, i24, i32, i48, i64, i128 }) |I| {
-        const min = std.math.minInt(I);
-        const max = std.math.maxInt(I);
+        const min = math.minInt(I);
+        const max = math.maxInt(I);
         for ([_]I{ 0, 1, -1, -2, min, min + 1, max - 1, max }) |value| {
             var io_storage: [leb128MaxBytes(I)]u8 = undefined;
             var io_writer = Io.Writer.fixed(&io_storage);

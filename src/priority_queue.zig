@@ -13,6 +13,8 @@ const std = @import("std");
 const assert = std.debug.assert;
 const math = std.math;
 const Order = math.Order;
+const mem = std.mem;
+const sort = std.sort;
 const testing = std.testing;
 
 /// A priority queue that stores up to `buffer_capacity` elements in a
@@ -471,7 +473,7 @@ test "popIndex" {
     try testing.expectEqual(storage[2], last.popIndex(2));
     try testing.expectEqual(@as(usize, 2), @as(usize, last.count()));
     var survivors = [_]u32{ storage[0], storage[1] };
-    std.mem.sort(u32, &survivors, {}, std.sort.asc(u32));
+    mem.sort(u32, &survivors, {}, sort.asc(u32));
     for (survivors) |elem| {
         try testing.expectEqual(@as(?u32, elem), last.pop());
     }
@@ -570,7 +572,7 @@ test "iterator" {
 
     // The iterator reports the same multiset that pop() drains.
     var sorted_iter: [4]u32 = first;
-    std.mem.sort(u32, &sorted_iter, {}, std.sort.asc(u32));
+    mem.sort(u32, &sorted_iter, {}, sort.asc(u32));
     var popped: [4]u32 = undefined;
     n = 0;
     while (queue.pop()) |elem| : (n += 1) popped[n] = elem;

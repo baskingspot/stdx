@@ -43,6 +43,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
+const math = std.math;
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
 
@@ -163,7 +164,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
         fn capacityToBuckets(requested: usize) usize {
             if (requested < 8) return 8;
             const needed = (requested * 8 + 6) / 7;
-            return @max(16, std.math.ceilPowerOfTwoAssert(usize, needed));
+            return @max(16, math.ceilPowerOfTwoAssert(usize, needed));
         }
 
         /// Entries a table of `buckets` buckets holds at the 7/8 load
@@ -275,7 +276,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
         /// carries over and every tombstone is gone.
         fn resize(self: *Self, gpa: Allocator, new_buckets: usize) Allocator.Error!void {
             assert(new_buckets >= 8);
-            assert(std.math.isPowerOfTwo(new_buckets));
+            assert(math.isPowerOfTwo(new_buckets));
 
             const new_ctrl = try gpa.alloc(u8, new_buckets + group_width - 1);
             errdefer gpa.free(new_ctrl);
@@ -775,7 +776,7 @@ test "capacity arithmetic" {
     var requested: usize = 1;
     while (requested <= 1 << 20) : (requested *= 2) {
         const buckets = Map.capacityToBuckets(requested);
-        try testing.expect(std.math.isPowerOfTwo(buckets));
+        try testing.expect(math.isPowerOfTwo(buckets));
         try testing.expect(buckets >= 8);
         try testing.expect(Map.bucketsToCapacity(buckets) >= requested);
         try testing.expect(Map.bucketsToCapacity(buckets) < buckets);
@@ -1193,7 +1194,7 @@ test "allocator failure" {
     try testing.expectEqual(@as(usize, 0), map.bucket_count);
 
     // A later insert succeeds.
-    failing.fail_index = std.math.maxInt(usize);
+    failing.fail_index = math.maxInt(usize);
     try map.put(gpa, 1, 10);
     try testing.expectEqual(@as(?u32, 10), map.get(1));
 
@@ -1208,7 +1209,7 @@ test "allocator failure" {
     for (2..8) |i| try testing.expectEqual(@as(?u32, @intCast(i)), map.get(@intCast(i)));
 
     // And a later insert at the same point still succeeds.
-    failing.fail_index = std.math.maxInt(usize);
+    failing.fail_index = math.maxInt(usize);
     try map.put(gpa, 9, 90);
     try testing.expectEqual(@as(?u32, 90), map.get(9));
 }
@@ -1423,7 +1424,7 @@ test "capacity arithmetic exhaustiveness" {
     const Map = Auto(u16, u32);
     for (0..200) |requested| {
         const buckets = Map.capacityToBuckets(requested);
-        try testing.expect(std.math.isPowerOfTwo(buckets));
+        try testing.expect(math.isPowerOfTwo(buckets));
         try testing.expect(buckets >= 8);
         try testing.expect(Map.bucketsToCapacity(buckets) >= requested);
         try testing.expect(Map.bucketsToCapacity(buckets) < buckets);

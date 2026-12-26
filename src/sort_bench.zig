@@ -2,9 +2,11 @@
 //! sort on 1M integers, and select against sorting the whole slice.
 
 const std = @import("std");
+const mem = std.mem;
+const sort = std.sort;
 
 const stdx = @import("stdx");
-const sort = stdx.sort;
+const sortx = stdx.sort;
 const testingx = @import("testingx");
 
 const n = 1_048_576;
@@ -33,15 +35,15 @@ fn runSort(
 }
 
 fn radixU32(items: []u32, scratch: []u32) void {
-    sort.radixAssumeCapacity(u32, items, scratch);
+    sortx.radixAssumeCapacity(u32, items, scratch);
 }
 
 fn pdqU32(items: []u32, _: []u32) void {
-    std.mem.sortUnstable(u32, items, {}, std.sort.asc(u32));
+    mem.sortUnstable(u32, items, {}, sort.asc(u32));
 }
 
 fn blockU32(items: []u32, _: []u32) void {
-    std.mem.sort(u32, items, {}, std.sort.asc(u32));
+    mem.sort(u32, items, {}, sort.asc(u32));
 }
 
 pub fn benchmarkRadixU32Random(b: *testingx.B) !void {
@@ -114,7 +116,7 @@ pub fn benchmarkRadixU64Random(b: *testingx.B) !void {
 
     while (try b.loop()) {
         @memcpy(items, base);
-        sort.radixAssumeCapacity(u64, items, scratch);
+        sortx.radixAssumeCapacity(u64, items, scratch);
     }
     b.keepAlive(items[0]);
 }
@@ -130,7 +132,7 @@ pub fn benchmarkPdqU64Random(b: *testingx.B) !void {
 
     while (try b.loop()) {
         @memcpy(items, base);
-        std.mem.sortUnstable(u64, items, {}, std.sort.asc(u64));
+        mem.sortUnstable(u64, items, {}, sort.asc(u64));
     }
     b.keepAlive(items[0]);
 }
@@ -148,7 +150,7 @@ pub fn benchmarkSelectMedian(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         @memcpy(items, base);
-        sink +%= sort.select(u32, items, n / 2, {}, std.sort.asc(u32));
+        sink +%= sortx.select(u32, items, n / 2, {}, sort.asc(u32));
     }
 }
 
@@ -165,7 +167,7 @@ pub fn benchmarkSortMedian(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         @memcpy(items, base);
-        std.mem.sortUnstable(u32, items, {}, std.sort.asc(u32));
+        mem.sortUnstable(u32, items, {}, sort.asc(u32));
         sink +%= items[n / 2];
     }
 }

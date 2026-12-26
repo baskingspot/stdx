@@ -13,6 +13,8 @@ const std = @import("std");
 const assert = std.debug.assert;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
+const math = std.math;
+const mem = std.mem;
 const testing = std.testing;
 
 /// A `Bounded` that hashes keys with `std.hash_map.AutoContext`, like std's
@@ -61,7 +63,7 @@ pub fn Custom(
         }
 
         /// Smallest integer type that can hold `0..capacity`.
-        pub const Index = std.math.IntFittingRange(0, buffer_capacity);
+        pub const Index = math.IntFittingRange(0, buffer_capacity);
 
         /// Maximum number of entries the map can hold.
         pub const capacity: Index = @intCast(buffer_capacity);
@@ -117,7 +119,7 @@ pub fn Custom(
             if (desired_capacity > max_capacity) {
                 @compileError("buffer_capacity exceeds the largest indexable capacity");
             }
-            var new_bit_index: u8 = @intCast(std.math.log2_int_ceil(usize, desired_capacity));
+            var new_bit_index: u8 = @intCast(math.log2_int_ceil(usize, desired_capacity));
             if (desired_capacity > index_capacities[new_bit_index]) new_bit_index += 1;
             if (new_bit_index < min_bit_index) new_bit_index = min_bit_index;
             assert(desired_capacity <= index_capacities[new_bit_index]);
@@ -888,7 +890,7 @@ test "capacity boundaries" {
     inline for ([_]comptime_int{ 1, 2, 3, 4 }) |n| {
         const Map = Auto(u32, u32, n);
         var map: Map = .init;
-        try testing.expect(Map.Index == std.math.IntFittingRange(0, n));
+        try testing.expect(Map.Index == math.IntFittingRange(0, n));
         try testing.expectEqual(@as(usize, n), @as(usize, Map.capacity));
 
         var i: usize = 0;
@@ -1263,8 +1265,8 @@ test "full map error atomicity" {
     try testing.expectEqualSlices(u32, &values_before, map.values());
     try testing.expectEqualSlices(
         u8,
-        std.mem.asBytes(&index_before),
-        std.mem.asBytes(&map.index_buffer),
+        mem.asBytes(&index_before),
+        mem.asBytes(&map.index_buffer),
     );
     try testing.expectEqual(@as(?u32, null), map.get(99));
     try testing.expect(!map.contains(99));

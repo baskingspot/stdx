@@ -15,6 +15,7 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const heap = std.heap;
+const math = std.math;
 const mem = std.mem;
 const Alignment = mem.Alignment;
 const Allocator = mem.Allocator;
@@ -96,7 +97,7 @@ pub fn SlabAllocator(comptime config: Config) type {
                 if (size <= size_class.size) {
                     const slot = self.pools[index].create(gpa) catch @panic("OOM");
                     if (comptime runtime_safety) {
-                        assert(self.live_counts[index] < std.math.maxInt(u64));
+                        assert(self.live_counts[index] < math.maxInt(u64));
                         self.live_counts[index] += 1;
                     }
                     return @ptrCast(slot);
@@ -105,7 +106,7 @@ pub fn SlabAllocator(comptime config: Config) type {
 
             const memory = gpa.alignedAlloc(u8, config.alignment, size) catch @panic("OOM");
             if (comptime runtime_safety) {
-                assert(self.live_counts[fallback_index] < std.math.maxInt(u64));
+                assert(self.live_counts[fallback_index] < math.maxInt(u64));
                 self.live_counts[fallback_index] += 1;
             }
             return memory.ptr;
