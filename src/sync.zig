@@ -21,9 +21,10 @@ const linux = std.os.linux;
 const testing = std.testing;
 const builtin = @import("builtin");
 
-/// A non-reentrant mutex that blocks without an `Io`.
+/// A non-reentrant mutex that blocks without an `Io`. Its `extern struct`
+/// layout is fixed for C callers.
 // ast-grep-ignore: public-struct-field-default -- zero-init: `.{}` or a C static starts unlocked
-pub const Mutex = struct {
+pub const Mutex = extern struct {
     state: atomic.Value(State) = .init(.unlocked),
 
     /// The three states of the lock.
@@ -141,9 +142,11 @@ pub const Mutex = struct {
 
 /// Runs a void initializer at most once across threads, without an `Io`.
 // ast-grep-ignore: public-struct-field-default -- zero-init: `.{}` or a C static starts unrun
-pub const Once = struct {
-    mutex: Mutex = .{},
+pub const Once = extern struct {
+    // The hot path reads `state` on every call. An `extern struct` keeps
+    // declaration order, so the load is at offset zero.
     state: atomic.Value(State) = .init(.uninit),
+    mutex: Mutex = .{},
 
     const State = enum(u8) {
         uninit,
