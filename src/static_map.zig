@@ -28,6 +28,17 @@ pub fn Custom(
     return struct {
         /// The comptime-filled table. All state is a compile-time constant.
         pub const map = blk: {
+            // Hashing and probing every key costs far more branches than the
+            // default 1000 covers once the table has more than a few dozen
+            // entries, and a branch quota at the call site does not reach this
+            // declaration. Scale the budget with the entry count and, for
+            // byte-string keys, with the key bytes that hashing reads.
+            @setEvalBranchQuota(1000 + kvs.len * 1000);
+            if (isByteStringKey(K)) {
+                var key_bytes: usize = 0;
+                for (kvs) |kv| key_bytes += kv[0].len;
+                @setEvalBranchQuota(1000 + kvs.len * 1000 + key_bytes * 100);
+            }
             const Map = map_mod.Custom(K, V, Context, kvs.len);
             var m: Map = .init;
             for (kvs) |kv| {
@@ -124,6 +135,16 @@ fn hashesPaddingBits(comptime T: type) bool {
     };
 }
 
+/// Whether `K` is a byte-string key whose length scales the comptime hash
+/// cost: a slice of `u8` or a `[N]u8` array.
+fn isByteStringKey(comptime K: type) bool {
+    return switch (@typeInfo(K)) {
+        .pointer => |ptr| ptr.size == .slice and ptr.child == u8,
+        .array => |arr| arr.child == u8,
+        else => false,
+    };
+}
+
 /// A static string-keyed map, like `std.StaticStringMap` — string keys are
 /// a separate entry point because `std.hash.autoHash` rejects slices.
 pub fn String(comptime V: type, comptime kvs: anytype) type {
@@ -163,6 +184,26 @@ test "String: str keys by content" {
     // Keys are slices: lookups compare content, not pointers.
     const alias = "http";
     try testing.expectEqual(@as(u16, 80), Ports.get(alias).?);
+}
+
+test "String: 200 entries exceed the default comptime branch quota" {
+    // A table this size used to fail at comptime: the default 1000-branch
+    // quota covers only a few dozen hash inserts.
+    const entries = comptime blk: {
+        @setEvalBranchQuota(100_000);
+        var kvs: [200]struct { []const u8, u8 } = undefined;
+        for (&kvs, 0..) |*kv, i| {
+            kv.* = .{ std.fmt.comptimePrint("keyword_{d}", .{i}), @intCast(i) };
+        }
+        break :blk kvs;
+    };
+    const Keywords = String(u8, entries);
+
+    try testing.expectEqual(@as(usize, 200), Keywords.count);
+    try testing.expectEqual(@as(u8, 0), Keywords.get("keyword_0").?);
+    try testing.expectEqual(@as(u8, 7), Keywords.get("keyword_7").?);
+    try testing.expectEqual(@as(u8, 199), Keywords.get("keyword_199").?);
+    try testing.expect(Keywords.get("keyword_200") == null);
 }
 
 test "Custom: narrow-hash collisions still fill" {

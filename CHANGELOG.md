@@ -5,6 +5,10 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `static_map`: a `String` or `Custom` table with more than a few dozen entries now compiles, instead of failing at comptime on the 1000-branch evaluation quota.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
