@@ -58,8 +58,6 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 const testing = std.testing;
 
-const stability = @import("../stability.zig");
-
 /// Compile-time knobs for a map's nodes.
 // ast-grep-ignore: public-struct-field-default -- comptime config: call sites override one knob
 pub const Config = struct {
@@ -237,7 +235,7 @@ pub fn Custom(
         root: ?Node,
         /// Only in debug and safe builds: while a borrow is outstanding, every
         /// call that can move or free an entry asserts instead.
-        pointer_stability: stability.SafetyLock,
+        pointer_stability: std.debug.SafetyLock,
         /// Length of the prefix every key in the map shares, kept in step
         /// with the extremes.
         shared_prefix: u16,
@@ -254,7 +252,7 @@ pub fn Custom(
         pub const empty: Self = .{
             .used = 0,
             .root = null,
-            .pointer_stability = .init,
+            .pointer_stability = .{},
             .shared_prefix = 0,
             .lowest = null,
             .highest = null,
@@ -267,7 +265,7 @@ pub fn Custom(
         pub const init: Self = .{
             .used = 0,
             .root = null,
-            .pointer_stability = .init,
+            .pointer_stability = .{},
             .shared_prefix = 0,
             .lowest = null,
             .highest = null,
@@ -279,7 +277,7 @@ pub fn Custom(
             return .{
                 .used = 0,
                 .root = null,
-                .pointer_stability = .init,
+                .pointer_stability = .{},
                 .shared_prefix = 0,
                 .lowest = null,
                 .highest = null,
