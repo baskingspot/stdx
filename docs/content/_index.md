@@ -21,7 +21,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Sort](#sort): `sort.radix` is a stable integer radix sort, and `sort.nth`/`sort.select` find the k-th element without sorting the rest.
 - [Cache the recent](#cache-the-recent): `lru.String` and `lru.Auto` keep a fixed number of recent entries and evict the tail.
 - [Binary encoding](#binary-encoding): `wire.Writer` writes integers, enums, slices, and varints into caller-owned bytes, with the byte order fixed at comptime and a slot for a length or checksum written later; `wire.Reader` reads them back and can peek without consuming.
-- [Base64](#base64): the RFC 4648 codec at comptime: the four codecs, exact lengths before the call, `decodeExact` for a fixed-size value, and a decode that is the validation. The kernels move a vector per instruction.
+- [Base64](#base64): the RFC 4648 codec at comptime: the four codecs, exact lengths before the call, `encodeWriter` streaming through an `Io.Writer`, `decodeExact` for a fixed-size value, and a decode that is the validation. The kernels move a vector per instruction.
 - [Base32](#base32): a Crockford codec for fixed-shape machine tokens, where the decode itself is the validation, and an unpadded RFC 4648 section 6 codec for any byte length. The RFC codec uses NEON on aarch64 and AVX2 on x86-64.
 - [Bech32](#bech32): BIP173 checksummed key strings with no 90-character limit. `encodeWords` and `decodeWords` are the 5-bit data layer; `encode` and `decode` convert bytes.
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
@@ -110,7 +110,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`base32`](api/#stdx.base32)                                 | Crockford base32 for fixed-shape machine tokens, plus unpadded RFC 4648 section 6 base32 for any byte length.                                                                       |
 | [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `State` for input read in pieces.                                                                    |
-| [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four codecs, `encode` and `decode` over caller-owned bytes, `decodeExact` for a fixed-size value, and vector kernels on aarch64 and x86-64.                        |
+| [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four codecs, `encode`, `encodeWriter`, and `decode`, `decodeExact` for a fixed-size value, and vector kernels on aarch64 and x86-64.                               |
 | [`bech32`](api/#stdx.bech32)                                 | BIP173 checksummed key strings: `encodeWords` and `decodeWords` over the 5-bit data part, `encode` and `decode` over bytes, and no 90-character limit.                              |
 | [`bit_set`](api/#stdx.bit_set)                               | Fixed-capacity bitsets. `Scratch` resets without clearing the dirty backing words.                                                                                                  |
 | [`bloom`](api/#stdx.bloom)                                   | Bloom filters with a fixed capacity.                                                                                                                                                |
@@ -768,7 +768,7 @@ The kernel follows the build target. A build for aarch64 uses NEON. A build for 
 
 The codec is a comptime value: `standard`, `standard_no_pad`, `url_safe`, and `url_safe_no_pad`. Each one carries its alphabet and its pad character into the type, so a lookup table the kernel indexes is a constant in the binary. Call `encode`, `decode`, or `decodeExact` through the constant, or build a codec of your own with `Codec(alphabet, pad_char)`.
 
-`encode` and `decode` write into storage the caller owns and return the slice they wrote. `encode` needs `encodedLen(n)` bytes. `decode` needs `decodedLen(source)` bytes and writes its own length back, because padding changes it.
+`encode` and `decode` write into storage the caller owns and return the slice they wrote. `encode` needs `encodedLen(n)` bytes. `decode` needs `decodedLen(source)` bytes and writes its own length back, because padding changes it. `encodeWriter` writes the encoded characters through an `Io.Writer` in fixed-size chunks, so a large payload needs no destination buffer for the whole output.
 
 A decode that returns bytes has validated them. A byte outside the alphabet is `error.InvalidCharacter`. A length that cannot be base64, a pad character in the wrong place, and a nonzero unused low bit in a partial group are all `error.InvalidPadding`. A destination that is too small is `error.NoSpaceLeft`.
 

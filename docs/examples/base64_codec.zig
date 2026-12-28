@@ -68,3 +68,17 @@ test "decodeExact returns a fixed-size value" {
     try std.testing.expectError(error.InvalidLength, base64.standard.decodeExact(3, "Zg=="));
     try std.testing.expectError(error.InvalidPadding, base64.standard.decodeExact(1, "Zh=="));
 }
+
+// `encodeWriter` writes the characters through an `Io.Writer` in fixed-size
+// chunks, so a large payload needs no destination buffer for the whole output.
+test "encodeWriter streams through an Io.Writer" {
+    const payload = "the quick brown fox jumps over the lazy dog";
+    var encoded: [64]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&encoded);
+
+    try base64.standard.encodeWriter(&out, payload);
+    try std.testing.expectEqualStrings(
+        "dGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZw==",
+        out.buffered(),
+    );
+}

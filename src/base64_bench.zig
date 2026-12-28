@@ -3,6 +3,7 @@
 //! size where the tail dominates.
 
 const std = @import("std");
+const Io = std.Io;
 
 const stdx = @import("stdx");
 const base64 = stdx.base64;
@@ -32,6 +33,28 @@ pub fn benchmarkEncodeLargeStd(b: *testingx.B) !void {
     while (try b.loop()) {
         const hidden = b.blackBox(source[0..large_len]);
         sink +%= std.base64.standard.Encoder.encode(&encoded, hidden).len;
+    }
+}
+
+pub fn benchmarkEncodeLargeWriter(b: *testingx.B) !void {
+    fill();
+    var scratch: [8192]u8 = undefined;
+    var sink: Io.Writer.Discarding = .init(&scratch);
+    defer b.keepAlive(sink.fullCount());
+    while (try b.loop()) {
+        const hidden = b.blackBox(source[0..large_len]);
+        base64.standard.encodeWriter(&sink.writer, hidden) catch unreachable;
+    }
+}
+
+pub fn benchmarkEncodeLargeWriterStd(b: *testingx.B) !void {
+    fill();
+    var scratch: [8192]u8 = undefined;
+    var sink: Io.Writer.Discarding = .init(&scratch);
+    defer b.keepAlive(sink.fullCount());
+    while (try b.loop()) {
+        const hidden = b.blackBox(source[0..large_len]);
+        std.base64.standard.Encoder.encodeWriter(&sink.writer, hidden) catch unreachable;
     }
 }
 

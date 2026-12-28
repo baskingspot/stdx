@@ -5,6 +5,10 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `base64`: `Codec.encodeWriter` encodes through an `Io.Writer` in fixed-size chunks, so a large payload needs no destination buffer for the whole output. It uses the same vector kernel as `encode`.
+
 ## [0.12.0] - 2026-12-28
 
 ### Added

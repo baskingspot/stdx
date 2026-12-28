@@ -12,9 +12,11 @@
 //! a comptime parameter, so every lookup table a kernel indexes is a
 //! `const` array in the binary and every `if (pad_char)` is resolved
 //! before code generation. Encode writes characters and returns the slice
-//! it wrote. Decode writes bytes, returns the slice it wrote, and is the
-//! validation: padding and the unused trailing bits of a partial group
-//! are both checked, so anything that decodes is canonical base64.
+//! it wrote, or streams through an `Io.Writer` in fixed-size chunks for a
+//! payload too large for a destination buffer. Decode writes bytes,
+//! returns the slice it wrote, and is the validation: padding and the
+//! unused trailing bits of a partial group are both checked, so anything
+//! that decodes is canonical base64.
 //!
 //! The kernel is chosen from the target CPU at compile time, not at run
 //! time: aarch64 gets NEON, x86-64 gets AVX2 or AVX-512 VBMI when the target
@@ -27,12 +29,13 @@
 //! codec too. Set `use_llvm = true` on the build step to keep the kernels
 //! in a Debug build.
 //!
-//! Streaming, whitespace tolerance, and the `IgnoreDecoder` shape are not
-//! here. A caller that has to skip newlines has a format problem, not a
-//! codec problem.
+//! Streaming decode, whitespace tolerance, and the `IgnoreDecoder` shape
+//! are not here. A caller that has to skip newlines has a format problem,
+//! not a codec problem.
 
 const std = @import("std");
 const assert = std.debug.assert;
+const Io = std.Io;
 const mem = std.mem;
 const Target = std.Target;
 const testing = std.testing;
@@ -185,6 +188,23 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
                 assert(pad_len == 0);
             }
             return dest[0..out_len];
+        }
+
+        /// Encode `source` through `dest` in fixed-size chunks, so a large
+        /// payload needs no destination buffer sized for the whole output.
+        /// The chunks use the same kernel as `encode`, and every group
+        /// boundary stays inside one chunk except the final padding group.
+        pub fn encodeWriter(dest: *Io.Writer, source: []const u8) Io.Writer.Error!void {
+            // A multiple of 3 and of every kernel block, so non-final chunks
+            // never split a group and each chunk fills the kernel loops.
+            const chunk_size = 3 * 1024;
+            var buffer: [encodedLen(chunk_size)]u8 = undefined;
+            var rest = source;
+            while (rest.len > chunk_size) {
+                try dest.writeAll(encode(&buffer, rest[0..chunk_size]));
+                rest = rest[chunk_size..];
+            }
+            if (rest.len > 0) try dest.writeAll(encode(&buffer, rest));
         }
 
         /// Decode `source` into `dest` and return the bytes written.
@@ -1078,6 +1098,32 @@ fn checkAgainstStd(
     try testing.expectEqualSlices(u8, their_chars, codec.encode(ours, source));
     const our_bytes = try codec.decode(ours, their_chars);
     try testing.expectEqualSlices(u8, source, our_bytes);
+}
+
+test "encodeWriter matches one-shot encode across chunk boundaries" {
+    const chunk_size = 3 * 1024;
+    var source: [2 * chunk_size + 2]u8 = undefined;
+    for (&source, 0..) |*byte, i| byte.* = @truncate(i *% 151 +% 7);
+    const lengths = [_]usize{
+        0,              1,                  2,          3,              4,
+        chunk_size - 2, chunk_size - 1,     chunk_size, chunk_size + 1, chunk_size + 2,
+        2 * chunk_size, 2 * chunk_size + 1, source.len,
+    };
+    inline for (.{ standard, standard_no_pad, url_safe, url_safe_no_pad }) |codec| {
+        for (lengths) |len| {
+            var expected: [codec.encodedLen(source.len)]u8 = undefined;
+            const want = codec.encode(&expected, source[0..len]);
+            var out: Io.Writer.Allocating = .init(testing.allocator);
+            defer out.deinit();
+            try codec.encodeWriter(&out.writer, source[0..len]);
+            try testing.expectEqualSlices(u8, want, out.written());
+        }
+    }
+}
+
+test "encodeWriter propagates a writer error" {
+    var w: Io.Writer = .failing;
+    try testing.expectError(error.WriteFailed, standard.encodeWriter(&w, "foobar"));
 }
 
 test "decode: rejects what std rejects, with the same error" {
