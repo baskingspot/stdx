@@ -33,7 +33,7 @@ const builtin = @import("builtin");
 
 pub const CachedClock = @import("time/cached_clock.zig").CachedClock;
 pub const Duration = @import("time/Duration.zig");
-pub const Optional = @import("time/Optional.zig").Optional;
+pub const Optional = @import("time/optional.zig").Optional;
 pub const RateLimit = @import("time/RateLimit.zig");
 pub const Rfc3339Error = @import("time/rfc3339.zig").Error;
 pub const Rfc3339Precision = @import("time/rfc3339.zig").Precision;
