@@ -22,7 +22,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Cache the recent](#cache-the-recent): `lru.String` and `lru.Auto` keep a fixed number of recent entries and evict the tail.
 - [Binary encoding](#binary-encoding): `wire.Writer` writes integers, enums, slices, and varints into caller-owned bytes, with the byte order fixed at comptime and a slot for a length or checksum written later; `wire.Reader` reads them back and can peek without consuming.
 - [Base64](#base64): the RFC 4648 codec at comptime: the four codecs, exact lengths before the call, `decodeExact` for a fixed-size value, and a decode that is the validation. The kernels move a vector per instruction.
-- [Base32](#base32): a Crockford base32 codec for fixed-shape machine tokens. The decode itself is the validation, and every spelling outside the lowercase alphabet fails.
+- [Base32](#base32): a Crockford codec for fixed-shape machine tokens, where the decode itself is the validation, and an unpadded RFC 4648 section 6 codec for any byte length. The RFC codec uses NEON on aarch64 and AVX2 on x86-64.
 - [Bech32](#bech32): BIP173 checksummed key strings with no 90-character limit. `encodeWords` and `decodeWords` are the 5-bit data layer; `encode` and `decode` convert bytes.
 - [UTF-8](#utf-8): `utf8.validUpTo` finds the first bad byte in one pass, and `utf8.State` carries the state across chunks, so a codepoint split between two reads is checked once.
 - [IP addresses](#ip-addresses): `net.Ip4` and `net.Prefix4`, following Go's `net/netip`: classification, ordering, canonical prefixes, and overlap checks.
@@ -108,7 +108,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 
 | Module                                                       | Use it for                                                                                                                                                                          |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`base32`](api/#stdx.base32)                                 | Crockford base32 codec for fixed-shape machine tokens: lowercase-only `encode` and `decode`, where the decode is the validation.                                                    |
+| [`base32`](api/#stdx.base32)                                 | Crockford base32 for fixed-shape machine tokens, plus unpadded RFC 4648 section 6 base32 for any byte length.                                                                       |
 | [`utf8`](api/#stdx.utf8)                                     | UTF-8 validation that carries its state: the first bad byte in one pass, and a `State` for input read in pieces.                                                                    |
 | [`base64`](api/#stdx.base64)                                 | RFC 4648 base64: four codecs, `encode` and `decode` over caller-owned bytes, `decodeExact` for a fixed-size value, and vector kernels on aarch64 and x86-64.                        |
 | [`bech32`](api/#stdx.bech32)                                 | BIP173 checksummed key strings: `encodeWords` and `decodeWords` over the 5-bit data part, `encode` and `decode` over bytes, and no 90-character limit.                              |
@@ -792,6 +792,16 @@ The wire form is lowercase only. `encode` emits the lowercase Crockford alphabet
 
 ```zig
 {{ load_data(path="examples/base32_token.zig", format="plain") | trim_end }}
+```
+
+`base32.rfc4648` is the unpadded RFC 4648 section 6 codec for any byte length. The alphabet is uppercase `A`-`Z` and `2`-`7`. Padding is absent: `=` is not a symbol, and the final partial group uses the minimum number of symbols. `encode` and `decode` write into caller-owned buffers and allocate nothing. `encodedLen(source_len)`, `decodedLen(source)`, and `decodedUpperBound(source_len)` give the buffer sizes.
+
+A decode rejects a symbol outside the alphabet with `error.InvalidSymbol`. It rejects a length of 1, 3, or 6 modulo 8 with `error.InvalidLength`. It rejects nonzero unused bits in the final symbol with `error.InvalidPadding`. A destination buffer that is too small returns `error.NoSpaceLeft` before the call writes anything. Check digits and display groups belong to the caller.
+
+The codec uses NEON kernels on aarch64 and AVX2 kernels on x86-64 builds that target AVX2.
+
+```zig
+{{ load_data(path="examples/base32_rfc4648.zig", format="plain") | trim_end }}
 ```
 
 # Bech32

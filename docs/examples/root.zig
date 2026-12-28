@@ -12,6 +12,7 @@ const log_structured_example = @import("log_structured.zig");
 // `void`. The import is lazy, so the file is not analyzed off Linux.
 const slot_ring_logging_example = @import("slot_ring_logging.zig");
 
+pub const base32_rfc4648 = @import("base32_rfc4648.zig");
 pub const base32_token = @import("base32_token.zig");
 pub const base64_codec = @import("base64_codec.zig");
 pub const bech32_key = @import("bech32_key.zig");

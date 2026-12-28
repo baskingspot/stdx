@@ -5,6 +5,10 @@ All notable changes to stdx are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `base32`: `rfc4648` is the unpadded RFC 4648 section 6 codec (`A`-`Z`, `2`-`7`) for any byte length. `encode`, `decode`, `encodedLen`, `decodedLen`, and `decodedUpperBound` take caller buffers and allocate nothing. `decode` returns `error.InvalidSymbol` for a byte outside the alphabet, `error.InvalidLength` for a length of 1, 3, or 6 modulo 8, `error.InvalidPadding` for nonzero unused bits in the final symbol, and `error.NoSpaceLeft` before writing when the destination is too small. NEON kernels run on aarch64 and AVX2 kernels on x86-64 with AVX2.
+
 ## [0.11.0] - 2026-12-26
 
 ### Added
