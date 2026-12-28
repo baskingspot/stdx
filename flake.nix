@@ -31,14 +31,10 @@
           # valgrind for the ct memcheck lane: classify marks secret bytes
           # undefined, and memcheck reports a branch on one. Both are Linux
           # only; darwin has neither.
-          project =
-            lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-              pkgs.perf
-              pkgs.valgrind
-            ]
-            ++ [
-              config.packages."ziglint-0-17"
-            ];
+          project = lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            pkgs.perf
+            pkgs.valgrind
+          ];
         in
         {
           devShells.default = pkgs.mkShell {

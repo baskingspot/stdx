@@ -5,7 +5,7 @@ Working notes for AI coding agents in stdx.
 ## Environment
 
 Zig 0.17. Direnv loads the dev shell from `.envrc`, which provides zig, zls,
-`ziglint-0-17`, zigdoc, oxfmt, just, and the base tools (actionlint, zizmor,
+`ziglint`, zigdoc, oxfmt, just, and the base tools (actionlint, zizmor,
 pinact, fd, gh, ripgrep, treefmt), plus the site tools (zola, wrangler, and
 `baskingspot-docs`, from the `docs` module). The shell is already in it, so
 run commands directly. For another directory's dev shell, use
@@ -14,8 +14,8 @@ outside the devshell.
 
 `zig fmt` migrates `@intFromEnum` and `@enumFromInt` to `@backingInt` and
 `@fromBackingInt`, so write the new forms directly. The `**` array-repeat
-operator is gone. Lint runs with `ziglint-0-17`, which points ziglint at the
-0.17 std, the minimum supported one.
+operator is gone. Lint runs with `ziglint`, which reads the 0.17 std from the
+shell's `zig`.
 
 The justfile is the command interface. Run recipes, not raw zig
 commands:
