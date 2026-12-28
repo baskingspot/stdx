@@ -30,7 +30,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Constant-time masks](#constant-time-masks): comparisons answer a mask instead of a bool, `ct.mask` and `ct.signMask` build one from a bit, `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump, and `ct.wipeNonZeroPrefix` erases a secret prefix without faulting untouched pages.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
-- [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, and a `std.log` hook over it.
+- [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, a `std.log` hook, and a build-time synchronous mode for diagnostic builds over it.
 - [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
 - [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, sentinel-packed optionals, secure random, and buffered stdio.
 
@@ -129,7 +129,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`intern`](api/#stdx.intern)                                 | A string pool with stable `u32` ids. Names are copied into chunks, so an intern allocates only when a chunk fills.                                                                  |
 | [`json`](api/#stdx.json)                                     | Single-pass JSON string encoding with 16-byte SIMD ASCII scans, `\uFFFD` replacement for invalid UTF-8, output-byte caps, and a streaming `StringWriter`.                           |
 | [`jsonc`](api/#stdx.jsonc)                                   | JSON with `//` and `/* */` comments and trailing commas. The scrub keeps every byte offset for `std.json` diagnostics.                                                              |
-| [`log`](api/#stdx.log)                                       | Structured JSON and logfmt logging over `slot_ring.Mpsc`: `Logger` value type, `Singleton` with a `std.log` hook, per-tick cached timestamps, and output-capped fields. Linux only. |
+| [`log`](api/#stdx.log)                                       | Structured JSON and logfmt logging over `slot_ring.Mpsc` or a sync diagnostic mode: `Logger`, `Singleton`, a `std.log` hook, cached timestamps, and capped fields. Linux only.      |
 | [`lru`](api/#stdx.lru)                                       | A fixed-capacity LRU cache with no allocator and no eviction callback.                                                                                                              |
 | [`mem`](api/#stdx.mem)                                       | Fixed-size byte values, memory scans, and a word-boundary search that takes the byte class from the caller.                                                                         |
 | [`multi_array`](api/#stdx.multi_array)                       | Struct-of-arrays types with the storage inside the value.                                                                                                                           |
@@ -1171,7 +1171,9 @@ Linux only. The `.eventfd` and `.futex` flavors wrap Linux syscalls, and the mod
 
 Choose the format and the ring wake flavor at compile time in `log.Options`. Format is fixed at compile time. Level changes at runtime through `setLevel`. `.json` writes one JSON object per line with millisecond Unix timestamps. `.logfmt` writes colored lines with microsecond timestamps relative to `init`. `.trace` defaults to `false` so `trace(...)` call sites compile out before field reflection.
 
-Use `log.limit(bytes, max_bytes)` for untrusted or unbounded string fields. JSON escaping expands control bytes and invalid UTF-8 up to six times. `limit` caps the encoded output on a UTF-8 codepoint boundary inside the serializer, so one hostile field cannot overflow the ring slot.
+`log.Options.mode` selects the delivery path at compile time. `.ring` is the default production path. `.sync` writes each entry on the producing thread to `Config.sink`, under a per-logger lock, and flushes it before the call returns. No ring is allocated, `drain` does nothing, and producer call sites are unchanged. Use it in diagnostic builds that must keep entries when a consumer stalls or the process crashes. The lock serializes logger writes to a shared sink such as `stdio.err`. Other code must not write to the same sink concurrently. A failed sink write or flush counts one `dropped` entry.
+
+A byte slice field carries a payload preview as structured data in both modes. Newlines and control bytes are escaped, so the entry stays one line in JSON and logfmt. The emitter serializes the bytes before the call returns, so the caller can reuse the source buffer. Use `log.limit(bytes, max_bytes)` for untrusted or unbounded string fields. JSON escaping expands control bytes and invalid UTF-8 up to six times. `limit` caps the encoded output on a UTF-8 codepoint boundary inside the serializer, so one hostile field cannot overflow the entry buffer.
 
 ## Share a tick timestamp
 

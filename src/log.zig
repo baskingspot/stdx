@@ -15,6 +15,14 @@
 //! stops at the first uncommitted claim. The policy is `.drop_new`, so
 //! the loss is the newest entries and every refusal is accounted.
 //!
+//! `Options.mode` selects the path at compile time. `.ring` is the
+//! production shape above. `.sync` writes each entry on the producing
+//! thread straight to the sink under a per-logger lock and flushes it
+//! before the call returns, for diagnostic builds that must not lose
+//! entries behind a stalled consumer or a crash. A sink write or flush
+//! failure counts as one `dropped` entry; there is no ring to refuse a
+//! claim. Producer call sites are identical in both modes.
+//!
 //! Timestamps come from the caller. A thread calls `setTimestamp` once
 //! per tick with its own cached sample, and the entries it emits carry
 //! that sample. A thread that never set one calls `Options.timestamp`
@@ -45,6 +53,7 @@ const builtin = @import("builtin");
 
 const jsonx = @import("json.zig");
 const slot_ring = @import("slot_ring.zig");
+const sync = @import("sync.zig");
 const term = @import("term.zig");
 const timex = @import("time.zig");
 
@@ -77,6 +86,18 @@ pub const Level = enum(u8) {
 /// colored, with a microsecond timestamp relative to `init`.
 pub const Format = enum { json, logfmt };
 
+/// Where an entry goes. Comptime, because the two paths compile to
+/// different code and the ring is the production path.
+pub const Mode = enum {
+    /// Producers claim a slot of a `slot_ring.Mpsc`; a consumer drains to
+    /// the sink. A full ring refuses the new entry and counts it.
+    ring,
+    /// Each producer serializes and writes its own entry to the sink
+    /// inline, under a lock, and flushes it before returning. No ring or
+    /// consumer is allocated. For diagnostic builds.
+    sync,
+};
+
 /// Comptime configuration. The format picks a serializer at compile
 /// time, `trace` gates `.trace` call sites at compile time, and the
 /// ring fields are `slot_ring.Mpsc`'s own.
@@ -86,6 +107,12 @@ pub const Options = struct {
     /// Enable `.trace` call sites. When false, `trace(...)` compiles
     /// out before evaluating field formatting or touching the ring.
     trace: bool = false,
+    /// Ring transport or synchronous inline writes. See `Mode`.
+    mode: Mode = .ring,
+    /// The ring transport in `.ring` mode. In `.sync` mode the transport
+    /// fields are unused, and `slot_size - 8` (`payload_size`) bounds the
+    /// line buffer, so an entry that fits in a ring slot fits in either
+    /// mode.
     ring: slot_ring.Options = .{ .wake = .eventfd },
     /// Cold-thread timestamp source and `init` start time. Used when a
     /// thread has not called `setTimestamp`, and once in `init` to
@@ -111,8 +138,11 @@ pub fn limit(bytes: []const u8, max_bytes: usize) Limited {
 
 /// Runtime configuration for `init`, and for `Singleton.init`.
 pub const Config = struct {
-    /// Where the consumer writes drained entries. The writer is borrowed
-    /// and must outlive every drain.
+    /// Where entries land: drained entries in `.ring` mode, or each entry
+    /// written inline in `.sync` mode. The writer is borrowed and must
+    /// outlive every emit and drain. In `.sync` mode the logger serializes
+    /// its own writes with a lock; do not write to the same sink
+    /// concurrently from outside the logger.
     sink: *Io.Writer,
     /// The runtime level floor. `setLevel` replaces it.
     level: Level,
@@ -164,14 +194,15 @@ inline fn readTimestamp(comptime options: Options) Io.Timestamp {
     return coldTimestamp(options);
 }
 
-/// A logging instance: one MPSC ring, a runtime level, and a sink.
+/// A logging instance: one MPSC ring in `.ring` mode, or inline locked
+/// writes in `.sync` mode, plus a runtime level and a sink.
 ///
 /// The caller initializes it before any thread that logs and drains it
-/// from the loop that owns the sink. `deinit` requires no producers or
-/// consumer left, the same contract as the ring's.
+/// from the loop that owns the sink in `.ring` mode. `deinit` requires no
+/// producers or consumer left, the same contract as the ring's.
 pub fn Logger(comptime options: Options) type {
     comptime {
-        if (options.ring.on_full != .drop_new) {
+        if (options.mode == .ring and options.ring.on_full != .drop_new) {
             @compileError("log.Logger: the drain owns its read position, " ++
                 "so on_full must be .drop_new");
         }
@@ -190,19 +221,27 @@ pub fn Logger(comptime options: Options) type {
         pub const payload_size = Ring.payload_size;
         pub const trace_enabled = options.trace;
 
-        ring: Ring,
+        ring: if (options.mode == .ring) Ring else void,
         level: atomic.Value(Level),
         sink: *Io.Writer,
         /// Process start, for logfmt's relative timestamps.
         start: Io.Timestamp,
         /// The consumer's read position, owned here and advanced only
         /// past a committed entry that was released.
-        read_head: u64,
+        read_head: if (options.mode == .ring) u64 else void,
         dropped_count: atomic.Value(u64),
+        /// Serializes inline writes from multiple producers in `.sync`
+        /// mode, because `Io.Writer` and the single-threaded stdio
+        /// streams are not safe for concurrent writers.
+        write_lock: if (options.mode == .sync) sync.Mutex else void,
+        /// Tracks `requestShutdown` in `.sync` mode, where no consumer
+        /// thread exists to observe it.
+        shutdown_flag: if (options.mode == .sync) atomic.Value(bool) else void,
 
         /// Initialize the ring and bind the sink. `num_slots` rounds up
-        /// to a power of two. `io` is the futex backend for that flavor
-        /// and ignored by the others.
+        /// to a power of two and `io` is the futex backend for that flavor
+        /// and ignored by the others. In `.sync` mode `gpa`, `io`, and
+        /// `num_slots` are unused: no ring is allocated.
         pub fn init(
             self: *Self,
             gpa: Allocator,
@@ -210,19 +249,27 @@ pub fn Logger(comptime options: Options) type {
             num_slots: usize,
             config: Config,
         ) !void {
-            try self.ring.init(gpa, io, num_slots);
+            if (comptime options.mode == .ring) {
+                try self.ring.init(gpa, io, num_slots);
+                self.read_head = 0;
+            } else {
+                self.write_lock = .{};
+                self.shutdown_flag = .init(false);
+            }
             self.level = .init(config.level);
             self.sink = config.sink;
             // Anchor logfmt relative timestamps on the same time base
             // cold threads read from.
             self.start = coldTimestamp(options);
-            self.read_head = 0;
             self.dropped_count = .init(0);
         }
 
         /// Free the ring. Requires no producers, consumer, or leases.
+        /// `.sync` mode holds no resource; this only clears the instance.
         pub fn deinit(self: *Self, gpa: Allocator) void {
-            self.ring.deinit(gpa);
+            if (comptime options.mode == .ring) {
+                self.ring.deinit(gpa);
+            }
             self.* = undefined;
         }
 
@@ -329,18 +376,62 @@ pub fn Logger(comptime options: Options) type {
 
             const ts = readTimestamp(options);
 
-            var lease = self.ring.acquire() orelse {
-                // A full ring of undrained entries: this one drops, and
-                // the count closes the total with `head`.
-                _ = self.dropped_count.fetchAdd(1, .monotonic);
-                if (comptime level == .panic) @panic(msg);
-                return;
-            };
-            var w = lease.writer();
+            if (comptime options.mode == .sync) {
+                self.emitSync(scope, level, msg, ts, args);
+            } else {
+                var lease = self.ring.acquire() orelse {
+                    // A full ring of undrained entries: this one drops, and
+                    // the count closes the total with `head`.
+                    _ = self.dropped_count.fetchAdd(1, .monotonic);
+                    if (comptime level == .panic) @panic(msg);
+                    return;
+                };
+                var w = lease.writer();
+                serializeEntry(options.format, self.start, scope, level, msg, ts, args, &w) catch {
+                    // The entry outgrew its slot: emit a marker instead of
+                    // dropping it silently. The marker is tiny, so it fits.
+                    w = lease.writer();
+                    serializeEntry(
+                        options.format,
+                        self.start,
+                        scope,
+                        .@"error",
+                        "log entry truncated",
+                        ts,
+                        .{ .slot = lease.index() },
+                        &w,
+                    ) catch unreachable;
+                };
+                assert(w.end > 0); // the timestamp field alone exceeds zero
+
+                // The newline is drain-side: the slot holds the entry only,
+                // so a payload-filling entry plus its newline cannot overflow.
+                lease.commit(&self.ring, @intCast(w.end));
+            }
+
+            if (comptime level == .panic) @panic(msg);
+        }
+
+        /// The `.sync` producer: serialize one entry into a fixed stack
+        /// buffer using the same serializer as the ring path, then write it
+        /// and its newline to the sink under the lock and flush. The source
+        /// slices are copied before this returns, so a caller can reuse the
+        /// buffer right after the emit. A failed write or flush counts one
+        /// `dropped` entry.
+        fn emitSync(
+            self: *Self,
+            comptime scope: ?@EnumLiteral(),
+            comptime level: Level,
+            msg: []const u8,
+            ts: Io.Timestamp,
+            args: anytype,
+        ) void {
+            var line_buf: [payload_size]u8 = undefined;
+            var w: Io.Writer = .fixed(&line_buf);
             serializeEntry(options.format, self.start, scope, level, msg, ts, args, &w) catch {
-                // The entry outgrew its slot: emit a marker instead of
-                // dropping it silently. The marker is tiny, so it fits.
-                w = lease.writer();
+                // The entry outgrew the line buffer: emit the same marker
+                // as a ring slot, so truncation is visible and one line.
+                w = .fixed(&line_buf);
                 serializeEntry(
                     options.format,
                     self.start,
@@ -348,17 +439,21 @@ pub fn Logger(comptime options: Options) type {
                     .@"error",
                     "log entry truncated",
                     ts,
-                    .{ .slot = lease.index() },
+                    .{},
                     &w,
                 ) catch unreachable;
             };
             assert(w.end > 0); // the timestamp field alone exceeds zero
 
-            // The newline is drain-side: the slot holds the entry only,
-            // so a payload-filling entry plus its newline cannot overflow.
-            lease.commit(&self.ring, @intCast(w.end));
-
-            if (comptime level == .panic) @panic(msg);
+            self.write_lock.lock();
+            const ok: bool = blk: {
+                self.sink.writeAll(w.buffered()) catch break :blk false;
+                self.sink.writeByte('\n') catch break :blk false;
+                self.sink.flush() catch break :blk false;
+                break :blk true;
+            };
+            self.write_lock.unlock();
+            if (!ok) _ = self.dropped_count.fetchAdd(1, .monotonic);
         }
 
         /// One entry, newline included, formatted into `buf` and never
@@ -399,86 +494,121 @@ pub fn Logger(comptime options: Options) type {
         /// the buffer. Call it when `pollFd` reads ready, and once more
         /// after the producers join.
         pub fn drain(self: *Self) void {
-            // Acknowledge the doorbell counter first: the ring is the
-            // source of truth, the fd only arms the next poll.
-            if (comptime options.ring.wake == .eventfd) self.ring.ackDoorbell();
+            if (comptime options.mode == .ring) {
+                // Acknowledge the doorbell counter first: the ring is the
+                // source of truth, the fd only arms the next poll.
+                if (comptime options.ring.wake == .eventfd) self.ring.ackDoorbell();
 
-            const head = self.ring.head();
-            var wrote_anything = false;
-            while (self.read_head < head) : (self.read_head += 1) {
-                // A claim not committed yet: the walk stops here, so
-                // nothing behind it is skipped and the next drain
-                // retries this position.
-                const msg = self.ring.read(self.read_head) orelse break;
-                // I/O errors are swallowed: a logger must not crash the
-                // program, and a failed sink write is not recoverable.
-                self.sink.writeAll(msg.payload) catch {}; // ziglint-ignore: Z026
-                self.sink.writeByte('\n') catch {}; // ziglint-ignore: Z026
-                msg.release();
-                wrote_anything = true;
+                const head = self.ring.head();
+                var wrote_anything = false;
+                while (self.read_head < head) : (self.read_head += 1) {
+                    // A claim not committed yet: the walk stops here, so
+                    // nothing behind it is skipped and the next drain
+                    // retries this position.
+                    const msg = self.ring.read(self.read_head) orelse break;
+                    // I/O errors are swallowed: a logger must not crash the
+                    // program, and a failed sink write is not recoverable.
+                    self.sink.writeAll(msg.payload) catch {}; // ziglint-ignore: Z026
+                    self.sink.writeByte('\n') catch {}; // ziglint-ignore: Z026
+                    msg.release();
+                    wrote_anything = true;
+                }
+
+                // Flush only when lines were written: an empty drain, from a
+                // spurious or coalesced wake, must not pay the syscall.
+                if (wrote_anything) self.sink.flush() catch {}; // ziglint-ignore: Z026
             }
-
-            // Flush only when lines were written: an empty drain, from a
-            // spurious or coalesced wake, must not pay the syscall.
-            if (wrote_anything) self.sink.flush() catch {}; // ziglint-ignore: Z026
         }
 
-        /// Entries refused by a full ring, one per refusal. Every entry
-        /// is delivered or refused, so this closes the total with
-        /// `ring.head()`.
+        /// Entries not delivered, one per refusal or failed write. In
+        /// `.ring` mode a full ring refuses the new entry, and every
+        /// entry is delivered or refused, so this closes the total with
+        /// `ring.head()`. In `.sync` mode a sink write or flush failure
+        /// loses the entry and counts it; no entry is refused otherwise.
         pub fn dropped(self: *const Self) u64 {
             return self.dropped_count.load(.monotonic);
         }
 
         /// A committed entry sits at the read position: the condition
-        /// that skips the wait after arming the doorbell.
+        /// that skips the wait after arming the doorbell. Always false in
+        /// `.sync` mode, which has no ring.
         pub fn hasUndrained(self: *const Self) bool {
-            return self.ring.read(self.read_head) != null;
+            if (comptime options.mode == .sync) {
+                return false;
+            } else {
+                return self.ring.read(self.read_head) != null;
+            }
         }
 
-        /// The fd to poll alongside the loop's other descriptors.
-        /// `.eventfd` only.
+        /// The fd to poll alongside the loop's other descriptors, or -1
+        /// in `.sync` mode (no ring or doorbell). `.eventfd` only.
         pub fn pollFd(self: *const Self) i32 {
-            comptime assert(options.ring.wake == .eventfd);
-            return self.ring.pollFd();
+            if (comptime options.mode == .sync) {
+                return -1;
+            } else {
+                comptime assert(options.ring.wake == .eventfd);
+                return self.ring.pollFd();
+            }
         }
 
         /// Arm the doorbell for the wait about to happen, and disarm on
-        /// every wake. `.eventfd` only.
+        /// every wake. `.eventfd` only. No-op in `.sync` mode.
         pub fn armDoorbell(self: *Self) void {
-            comptime assert(options.ring.wake == .eventfd);
-            self.ring.armDoorbell();
+            if (comptime options.mode == .sync) {
+                return;
+            } else {
+                comptime assert(options.ring.wake == .eventfd);
+                self.ring.armDoorbell();
+            }
         }
 
         /// Disarm the doorbell: a consumer that stays armed pays a poke
-        /// per commit. `.eventfd` only.
+        /// per commit. `.eventfd` only. No-op in `.sync` mode.
         pub fn disarmDoorbell(self: *Self) void {
-            comptime assert(options.ring.wake == .eventfd);
-            self.ring.disarmDoorbell();
+            if (comptime options.mode == .sync) {
+                return;
+            } else {
+                comptime assert(options.ring.wake == .eventfd);
+                self.ring.disarmDoorbell();
+            }
         }
 
         /// Park the consumer thread until a committed entry is ready at
         /// the read position or `requestShutdown` is called. Returns
         /// true when data may be available, false on shutdown. `.futex`
-        /// only.
+        /// only. In `.sync` mode this always returns false, so a consumer
+        /// loop exits at once.
         pub fn waitForData(self: *Self) bool {
-            comptime assert(options.ring.wake == .futex);
-            return self.ring.waitForData(self.read_head);
+            if (comptime options.mode == .sync) {
+                return false;
+            } else {
+                comptime assert(options.ring.wake == .futex);
+                return self.ring.waitForData(self.read_head);
+            }
         }
 
         /// Signal a `.futex` consumer thread to wake and exit after
         /// draining remaining entries. Call after every producer has
-        /// finished. `.futex` only.
+        /// finished. `.futex` only. In `.sync` mode this only records the
+        /// flag, because there is no consumer to wake.
         pub fn requestShutdown(self: *Self) void {
-            comptime assert(options.ring.wake == .futex);
-            self.ring.requestShutdown();
+            if (comptime options.mode == .sync) {
+                self.shutdown_flag.store(true, .release);
+            } else {
+                comptime assert(options.ring.wake == .futex);
+                self.ring.requestShutdown();
+            }
         }
 
         /// Reports whether `requestShutdown` has been called. `.futex`
-        /// only.
+        /// only. In `.sync` mode it reports the recorded flag.
         pub fn isShutdown(self: *const Self) bool {
-            comptime assert(options.ring.wake == .futex);
-            return self.ring.isShutdown();
+            if (comptime options.mode == .sync) {
+                return self.shutdown_flag.load(.acquire);
+            } else {
+                comptime assert(options.ring.wake == .futex);
+                return self.ring.isShutdown();
+            }
         }
     };
 }
@@ -1665,9 +1795,9 @@ test "Options.timestamp supplies cold-thread time and logfmt start" {
 }
 
 test "exhaustive and non-exhaustive enums serialize by tag or backing int" {
-    const Mode = enum(u8) { direct = 1, pooled = 2, _ };
-    const known: Mode = .pooled;
-    const unknown: Mode = @fromBackingInt(99);
+    const TestMode = enum(u8) { direct = 1, pooled = 2, _ };
+    const known: TestMode = .pooled;
+    const unknown: TestMode = @fromBackingInt(99);
 
     var buf: [256]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
@@ -1895,6 +2025,238 @@ test "singleton re-exports thread helpers and limit" {
         "{\"time\":2000,\"level\":\"info\",\"tid\":7,\"message\":\"hello\",\"name\":\"abc\"}\n",
         w.buffered(),
     );
+}
+
+const SyncJsonLog = Logger(.{
+    .format = .json,
+    .mode = .sync,
+    .ring = .{ .slot_size = 512, .wake = .none },
+});
+
+const SyncLogfmtLog = Logger(.{
+    .format = .logfmt,
+    .mode = .sync,
+    .ring = .{ .slot_size = 512, .wake = .none },
+});
+
+test "sync mode writes inline, allocates no ring, and stubs the consumer API" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
+    var buf: [1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&buf);
+    var logger: SyncJsonLog = undefined;
+    try logger.init(failing.allocator(), testing.io, 8, .{ .sink = &sink, .level = .info });
+    defer logger.deinit(failing.allocator());
+    try testing.expectEqual(@as(usize, 0), failing.allocations);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    logger.info(.server, "listening", .{ .port = 6666 });
+    const expected =
+        "{\"time\":1737907200123,\"level\":\"info\",\"scope\":\"server\"," ++
+        "\"message\":\"listening\",\"port\":6666}\n";
+    try testing.expectEqualStrings(expected, sink.buffered());
+
+    // The drain and consumer surface exist and do nothing.
+    logger.drain();
+    try testing.expectEqualStrings(expected, sink.buffered());
+    try testing.expect(!logger.hasUndrained());
+    try testing.expectEqual(@as(i32, -1), logger.pollFd());
+    logger.armDoorbell();
+    logger.disarmDoorbell();
+    try testing.expect(!logger.waitForData());
+    try testing.expect(!logger.isShutdown());
+    logger.requestShutdown();
+    try testing.expect(logger.isShutdown());
+    try testing.expectEqual(@as(u64, 0), logger.dropped());
+}
+
+test "sync mode matches ring bytes and owns a borrowed one-line preview" {
+    const RingLog = Logger(.{
+        .format = .json,
+        .ring = .{ .slot_size = 512, .wake = .none },
+    });
+
+    var ring_buf: [1024]u8 = undefined;
+    var ring_sink: Io.Writer = .fixed(&ring_buf);
+    var ring_logger: RingLog = undefined;
+    try ring_logger.init(testing.allocator, testing.io, 8, .{
+        .sink = &ring_sink,
+        .level = .info,
+    });
+    defer ring_logger.deinit(testing.allocator);
+
+    var sync_buf: [1024]u8 = undefined;
+    var sync_sink: Io.Writer = .fixed(&sync_buf);
+    var sync_logger: SyncJsonLog = undefined;
+    try sync_logger.init(testing.allocator, testing.io, 8, .{
+        .sink = &sync_sink,
+        .level = .info,
+    });
+    defer sync_logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    // A multi-line binary preview borrowed from a reusable buffer.
+    var preview = "line1\n\xffline2".*;
+    ring_logger.info(.pump, "block", .{ .preview = &preview });
+    sync_logger.info(.pump, "block", .{ .preview = &preview });
+    @memset(&preview, 'Z');
+
+    ring_logger.drain();
+    const out = sync_sink.buffered();
+    try testing.expectEqualStrings(ring_sink.buffered(), out);
+    try testing.expectEqual(@as(usize, 1), mem.countScalar(u8, out, '\n'));
+    try testing.expect(mem.find(u8, out, "line1\\n") != null);
+    try testing.expect(mem.find(u8, out, "line2") != null);
+    try testing.expect(mem.find(u8, out, "Z") == null);
+    try testing.expectEqual(@as(u64, 0), sync_logger.dropped());
+}
+
+test "sync logfmt keeps a borrowed multi-line preview on one line" {
+    var ring_buf: [1024]u8 = undefined;
+    var ring_sink: Io.Writer = .fixed(&ring_buf);
+    const RingLog = Logger(.{
+        .format = .logfmt,
+        .ring = .{ .slot_size = 512, .wake = .none },
+    });
+    var ring_logger: RingLog = undefined;
+    try ring_logger.init(testing.allocator, testing.io, 8, .{
+        .sink = &ring_sink,
+        .level = .info,
+    });
+    defer ring_logger.deinit(testing.allocator);
+
+    var sync_buf: [1024]u8 = undefined;
+    var sync_sink: Io.Writer = .fixed(&sync_buf);
+    var sync_logger: SyncLogfmtLog = undefined;
+    try sync_logger.init(testing.allocator, testing.io, 8, .{
+        .sink = &sync_sink,
+        .level = .info,
+    });
+    defer sync_logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    var preview = "one\ntwo\nthree".*;
+    ring_logger.info(.pump, "block", .{ .preview = &preview });
+    sync_logger.info(.pump, "block", .{ .preview = &preview });
+    @memset(&preview, 'Z');
+
+    ring_logger.drain();
+    const out = sync_sink.buffered();
+    try testing.expectEqualStrings(ring_sink.buffered(), out);
+    try testing.expectEqual(@as(usize, 1), mem.countScalar(u8, out, '\n'));
+    try testing.expect(mem.find(u8, out, "one\\ntwo\\nthree") != null);
+    try testing.expect(mem.find(u8, out, "Z") == null);
+}
+
+test "sync mode counts a failed sink write as dropped" {
+    var sink: Io.Writer = .failing;
+    var logger: SyncJsonLog = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &sink, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    logger.info(.net, "lost", .{});
+    logger.warn(.net, "lost too", .{});
+    try testing.expectEqual(@as(u64, 2), logger.dropped());
+}
+
+test "sync mode emits a truncation marker instead of dropping an overlong entry" {
+    var buf: [512]u8 = undefined;
+    var sink: Io.Writer = .fixed(&buf);
+    var logger: SyncJsonLog = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &sink, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    var long: [620]u8 = @splat('x');
+    logger.info(null, "big", .{ .blob = &long });
+    const out = sink.buffered();
+    try testing.expect(mem.find(u8, out, "log entry truncated") != null);
+    try testing.expectEqual(@as(usize, 1), mem.countScalar(u8, out, '\n'));
+    try testing.expectEqual(@as(u64, 0), logger.dropped());
+}
+
+test "sync mode multi-producer writes whole JSON lines under the lock" {
+    const SyncHammerLog = Logger(.{
+        .format = .json,
+        .mode = .sync,
+        .ring = .{ .slot_size = 256, .wake = .none },
+    });
+
+    const producers = 4;
+    const per_thread = 100;
+    const total = producers * per_thread;
+
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+
+    var logger: SyncHammerLog = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &out.writer, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    var threads: [producers]Thread = undefined;
+    for (&threads, 0..) |*t, id| {
+        t.* = try Thread.spawn(.{}, struct {
+            fn run(l: *SyncHammerLog, tid: u16) void {
+                setThreadId(tid);
+                defer clearThreadId();
+                for (0..per_thread) |seq| {
+                    l.info(.hammer, "msg", .{ .seq = seq });
+                }
+            }
+        }.run, .{ &logger, @as(u16, @intCast(id)) });
+    }
+    for (&threads) |*t| t.join();
+
+    var lines: usize = 0;
+    var iter = mem.splitScalar(u8, out.written(), '\n');
+    while (iter.next()) |line| {
+        if (line.len == 0) continue;
+        const parsed = try json.parseFromSlice(json.Value, testing.allocator, line, .{});
+        defer parsed.deinit();
+        try testing.expectEqualStrings("msg", parsed.value.object.get("message").?.string);
+        try testing.expect(parsed.value.object.get("tid") != null);
+        lines += 1;
+    }
+    try testing.expectEqual(total, lines);
+    try testing.expectEqual(@as(u64, 0), logger.dropped());
+}
+
+test "sync singleton writes without a drain and routes std.log through the hook" {
+    const SyncSingleton = Singleton(.{
+        .format = .json,
+        .mode = .sync,
+        .ring = .{ .slot_size = 512, .wake = .none },
+    });
+
+    var buf: [1024]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try SyncSingleton.init(testing.allocator, testing.io, 8, .{ .sink = &w, .level = .info });
+    defer SyncSingleton.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    SyncSingleton.info("ready", .{ .port = 8080 });
+    SyncSingleton.scoped(.net).warn("closed", .{ .len = 3 });
+    SyncSingleton.stdLogFn(.err, .tls, "bad cert: {d}", .{7});
+    SyncSingleton.drain();
+
+    const out = w.buffered();
+    try testing.expect(mem.find(u8, out, "\"message\":\"ready\"") != null);
+    try testing.expect(mem.find(u8, out, "\"scope\":\"net\"") != null);
+    try testing.expect(mem.find(u8, out, "\"message\":\"bad cert: 7\"") != null);
+    try testing.expectEqual(@as(usize, 3), mem.countScalar(u8, out, '\n'));
+    try testing.expectEqual(@as(u64, 0), SyncSingleton.dropped());
 }
 
 test {

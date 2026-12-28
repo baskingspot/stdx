@@ -8,6 +8,7 @@ All notable changes to stdx are recorded here. The format follows
 ### Added
 
 - `base64`: `Codec.encodeWriter` encodes through an `Io.Writer` in fixed-size chunks, so a large payload needs no destination buffer for the whole output. It uses the same vector kernel as `encode`.
+- `log`: `Options.mode = .sync` writes each entry on the producing thread to `Config.sink` under a per-logger lock and flushes before the call returns, for diagnostic builds. It allocates no ring, keeps producer call sites unchanged, makes `drain` a no-op, and counts a sink write or flush failure in `dropped`.
 
 ## [0.12.0] - 2026-12-28
 

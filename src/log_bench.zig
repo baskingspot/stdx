@@ -14,6 +14,8 @@ const testingx = @import("testingx");
 
 const JsonLog = log.Logger(.{ .format = .json, .ring = .{ .wake = .none } });
 const LogfmtLog = log.Logger(.{ .format = .logfmt, .ring = .{ .wake = .none } });
+const SyncJsonLog = log.Logger(.{ .format = .json, .mode = .sync, .ring = .{ .wake = .none } });
+const SyncLogfmtLog = log.Logger(.{ .format = .logfmt, .mode = .sync, .ring = .{ .wake = .none } });
 const BenchSingleton = log.Singleton(.{ .format = .json, .ring = .{ .wake = .none } });
 
 const Route = enum { direct, pooled };
@@ -184,6 +186,51 @@ pub fn benchmarkLogRoundTripJson(b: *testingx.B) !void {
             .route = Route.direct,
         });
         logger.drain();
+    }
+    b.keepAlive(sink.fullCount());
+}
+
+/// Synchronous JSON line: serialize on the producing thread, lock, write,
+/// and flush inline. The counterpart to `benchmarkLogRoundTripJson`.
+pub fn benchmarkLogSyncJson(b: *testingx.B) !void {
+    var scratch: [4096]u8 = undefined;
+    var sink: Io.Writer.Discarding = .init(&scratch);
+    var logger: SyncJsonLog = undefined;
+    try logger.init(b.allocator, undefined, 16, .{ .sink = &sink.writer, .level = .info });
+    defer logger.deinit(b.allocator);
+
+    log.setTimestamp(warm_ts);
+    defer log.setTimestamp(.zero);
+
+    var i: u64 = 0;
+    while (try b.loop()) : (i +%= 1) {
+        logger.info(.server, "connection accepted", .{
+            .fd = i,
+            .addr = sample_addr,
+            .route = Route.direct,
+        });
+    }
+    b.keepAlive(sink.fullCount());
+}
+
+/// Synchronous logfmt line through the same inline locked path.
+pub fn benchmarkLogSyncLogfmt(b: *testingx.B) !void {
+    var scratch: [4096]u8 = undefined;
+    var sink: Io.Writer.Discarding = .init(&scratch);
+    var logger: SyncLogfmtLog = undefined;
+    try logger.init(b.allocator, undefined, 16, .{ .sink = &sink.writer, .level = .info });
+    defer logger.deinit(b.allocator);
+
+    log.setTimestamp(warm_ts);
+    defer log.setTimestamp(.zero);
+
+    var i: u64 = 0;
+    while (try b.loop()) : (i +%= 1) {
+        logger.info(.server, "connection accepted", .{
+            .fd = i,
+            .addr = sample_addr,
+            .route = Route.direct,
+        });
     }
     b.keepAlive(sink.fullCount());
 }
