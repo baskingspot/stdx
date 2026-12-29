@@ -9,19 +9,21 @@
 //! `std.log`, and `Singleton.stdLogFn` installs as `std_options.logFn`
 //! to route std's own logging through the same sink.
 //!
-//! A producer never blocks. It claims a slot of a `slot_ring.Mpsc`,
-//! serializes the entry into it, and commits. A full ring refuses the
-//! entry and counts it (`dropped`); the consumer drains in order and
-//! stops at the first uncommitted claim. The policy is `.drop_new`, so
-//! the loss is the newest entries and every refusal is accounted.
+//! In `.ring` mode a producer never blocks. It claims a slot of a
+//! `slot_ring.Mpsc`, serializes the entry into it, and commits. A full
+//! ring refuses the entry and counts it (`dropped`); the consumer drains
+//! in order and stops at the first uncommitted claim. The policy is
+//! `.drop_new`, so the loss is the newest entries and every refusal is
+//! accounted.
 //!
 //! `Options.mode` selects the path at compile time. `.ring` is the
 //! production shape above. `.sync` writes each entry on the producing
 //! thread straight to the sink under a per-logger lock and flushes it
 //! before the call returns, for diagnostic builds that must not lose
-//! entries behind a stalled consumer or a crash. A sink write or flush
-//! failure counts as one `dropped` entry; there is no ring to refuse a
-//! claim. Producer call sites are identical in both modes.
+//! entries behind a stalled consumer or a crash. A producer waits while
+//! another holds the lock and while the sink write or flush runs. A sink
+//! write or flush failure counts as one `dropped` entry; there is no ring
+//! to refuse a claim. Producer call sites are identical in both modes.
 //!
 //! Timestamps come from the caller. A thread calls `setTimestamp` once
 //! per tick with its own cached sample, and the entries it emits carry
@@ -93,14 +95,16 @@ pub const Mode = enum {
     /// the sink. A full ring refuses the new entry and counts it.
     ring,
     /// Each producer serializes and writes its own entry to the sink
-    /// inline, under a lock, and flushes it before returning. No ring or
-    /// consumer is allocated. For diagnostic builds.
+    /// inline, under a lock, and flushes it before returning. A producer
+    /// waits while another holds the lock or while the sink write or flush
+    /// runs. No ring or consumer is allocated. For diagnostic builds.
     sync,
 };
 
 /// Comptime configuration. The format picks a serializer at compile
-/// time, `trace` gates `.trace` call sites at compile time, and the
-/// ring fields are `slot_ring.Mpsc`'s own.
+/// time, `trace` gates `.trace` call sites at compile time, `mode` picks
+/// the ring or inline path, and the ring fields are `slot_ring.Mpsc`'s
+/// own.
 // ast-grep-ignore: public-struct-field-default -- comptime config: call sites override one knob
 pub const Options = struct {
     format: Format = .json,
@@ -234,6 +238,9 @@ pub fn Logger(comptime options: Options) type {
         /// mode, because `Io.Writer` and the single-threaded stdio
         /// streams are not safe for concurrent writers.
         write_lock: if (options.mode == .sync) sync.Mutex else void,
+        /// Set when a sync write failed partway through a line, so the next
+        /// entry writes a newline first instead of gluing onto the fragment.
+        write_broken: if (options.mode == .sync) bool else void,
         /// Tracks `requestShutdown` in `.sync` mode, where no consumer
         /// thread exists to observe it.
         shutdown_flag: if (options.mode == .sync) atomic.Value(bool) else void,
@@ -253,7 +260,8 @@ pub fn Logger(comptime options: Options) type {
                 try self.ring.init(gpa, io, num_slots);
                 self.read_head = 0;
             } else {
-                self.write_lock = .{};
+                self.write_lock = sync.Mutex.init;
+                self.write_broken = false;
                 self.shutdown_flag = .init(false);
             }
             self.level = .init(config.level);
@@ -412,12 +420,14 @@ pub fn Logger(comptime options: Options) type {
             if (comptime level == .panic) @panic(msg);
         }
 
-        /// The `.sync` producer: serialize one entry into a fixed stack
-        /// buffer using the same serializer as the ring path, then write it
-        /// and its newline to the sink under the lock and flush. The source
-        /// slices are copied before this returns, so a caller can reuse the
-        /// buffer right after the emit. A failed write or flush counts one
-        /// `dropped` entry.
+        /// The `.sync` producer: serialize one entry and its trailing
+        /// newline into a fixed stack buffer using the same serializer as
+        /// the ring path, then write the line to the sink under the lock
+        /// and flush. The source slices are copied before this returns, so
+        /// a caller can reuse the buffer right after the emit. A failed
+        /// write or flush counts one `dropped` entry. After a failed write,
+        /// the next entry writes a newline first so it cannot glue onto a
+        /// partial line.
         fn emitSync(
             self: *Self,
             comptime scope: ?@EnumLiteral(),
@@ -426,12 +436,13 @@ pub fn Logger(comptime options: Options) type {
             ts: Io.Timestamp,
             args: anytype,
         ) void {
-            var line_buf: [payload_size]u8 = undefined;
-            var w: Io.Writer = .fixed(&line_buf);
+            var line_buf: [payload_size + 1]u8 = undefined;
+            var w: Io.Writer = .fixed(line_buf[0..payload_size]);
             serializeEntry(options.format, self.start, scope, level, msg, ts, args, &w) catch {
-                // The entry outgrew the line buffer: emit the same marker
-                // as a ring slot, so truncation is visible and one line.
-                w = .fixed(&line_buf);
+                // The entry outgrew the line buffer: emit a truncation
+                // marker instead of dropping it silently. A sync entry has
+                // no ring slot to name.
+                w = .fixed(line_buf[0..payload_size]);
                 serializeEntry(
                     options.format,
                     self.start,
@@ -444,14 +455,28 @@ pub fn Logger(comptime options: Options) type {
                 ) catch unreachable;
             };
             assert(w.end > 0); // the timestamp field alone exceeds zero
+            line_buf[w.end] = '\n';
+            const line = line_buf[0 .. w.end + 1];
 
             self.write_lock.lock();
-            const ok: bool = blk: {
-                self.sink.writeAll(w.buffered()) catch break :blk false;
-                self.sink.writeByte('\n') catch break :blk false;
-                self.sink.flush() catch break :blk false;
-                break :blk true;
-            };
+            var ok = true;
+            if (self.write_broken) {
+                self.sink.writeByte('\n') catch {
+                    ok = false;
+                };
+                if (ok) self.write_broken = false;
+            }
+            if (ok) {
+                self.sink.writeAll(line) catch {
+                    self.write_broken = true;
+                    ok = false;
+                };
+            }
+            if (ok) {
+                self.sink.flush() catch {
+                    ok = false;
+                };
+            }
             self.write_lock.unlock();
             if (!ok) _ = self.dropped_count.fetchAdd(1, .monotonic);
         }
@@ -523,8 +548,9 @@ pub fn Logger(comptime options: Options) type {
         /// Entries not delivered, one per refusal or failed write. In
         /// `.ring` mode a full ring refuses the new entry, and every
         /// entry is delivered or refused, so this closes the total with
-        /// `ring.head()`. In `.sync` mode a sink write or flush failure
-        /// loses the entry and counts it; no entry is refused otherwise.
+        /// `ring.head()`. In `.sync` mode this counts entries whose write
+        /// or flush failed; bytes the sink had buffered may still come out
+        /// later.
         pub fn dropped(self: *const Self) u64 {
             return self.dropped_count.load(.monotonic);
         }
@@ -2027,6 +2053,90 @@ test "singleton re-exports thread helpers and limit" {
     );
 }
 
+/// A buffered test sink with controllable write and flush failures. `drain`
+/// copies the writer buffer and incoming data to `out`; a failed `flush`
+/// leaves the buffer intact, like a file writer that keeps its buffer.
+const TestSink = struct {
+    out: [8192]u8 = undefined,
+    out_len: usize = 0,
+    buffer: [1024]u8 = undefined,
+    writer: Io.Writer = undefined,
+    fail_drains: usize = 0,
+    fail_flush: bool = false,
+    partial_drain: bool = false,
+
+    const vtable: Io.Writer.VTable = .{
+        .drain = drain,
+        .flush = flush,
+    };
+
+    fn init(self: *TestSink, capacity: usize) void {
+        self.out_len = 0;
+        self.fail_drains = 0;
+        self.fail_flush = false;
+        self.partial_drain = false;
+        self.writer = .{
+            .vtable = &vtable,
+            .buffer = self.buffer[0..capacity],
+        };
+    }
+
+    fn drain(w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
+        const self: *TestSink = @fieldParentPtr("writer", w);
+        if (self.fail_drains > 0) {
+            self.fail_drains -= 1;
+            if (self.partial_drain) {
+                const buffered = w.buffer[0..w.end];
+                if (buffered.len > 0) {
+                    const take = buffered.len / 2;
+                    @memcpy(self.out[self.out_len..][0..take], buffered[0..take]);
+                    self.out_len += take;
+                    const rest_len = buffered.len - take;
+                    @memmove(w.buffer[0..rest_len], buffered[take..]);
+                    w.end = rest_len;
+                } else {
+                    const slice = data[0];
+                    const take = slice.len / 2;
+                    @memcpy(self.out[self.out_len..][0..take], slice[0..take]);
+                    self.out_len += take;
+                }
+            }
+            return error.WriteFailed;
+        }
+        const buffered = w.buffer[0..w.end];
+        @memcpy(self.out[self.out_len..][0..buffered.len], buffered);
+        self.out_len += buffered.len;
+        w.end = 0;
+        var consumed: usize = 0;
+        for (data[0 .. data.len - 1]) |slice| {
+            @memcpy(self.out[self.out_len..][0..slice.len], slice);
+            self.out_len += slice.len;
+            consumed += slice.len;
+        }
+        const pattern = data[data.len - 1];
+        var repeat = splat;
+        while (repeat > 0) : (repeat -= 1) {
+            @memcpy(self.out[self.out_len..][0..pattern.len], pattern);
+            self.out_len += pattern.len;
+            consumed += pattern.len;
+        }
+        return consumed;
+    }
+
+    fn flush(w: *Io.Writer) Io.Writer.Error!void {
+        const self: *TestSink = @fieldParentPtr("writer", w);
+        if (self.fail_flush) {
+            self.fail_flush = false;
+            return error.WriteFailed;
+        }
+        return Io.Writer.defaultFlush(w);
+    }
+
+    fn written(self: *const TestSink) []const u8 {
+        return self.out[0..self.out_len];
+    }
+};
+
 const SyncJsonLog = Logger(.{
     .format = .json,
     .mode = .sync,
@@ -2165,6 +2275,94 @@ test "sync mode counts a failed sink write as dropped" {
     logger.info(.net, "lost", .{});
     logger.warn(.net, "lost too", .{});
     try testing.expectEqual(@as(u64, 2), logger.dropped());
+}
+
+test "sync mode flushes each entry before info returns" {
+    var sink: TestSink = undefined;
+    sink.init(256);
+    var logger: SyncJsonLog = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &sink.writer, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    logger.info(.net, "flushed", .{ .n = 1 });
+    // The buffered sink must have drained before info returned.
+    try testing.expectEqual(@as(usize, 0), sink.writer.end);
+    const out = sink.written();
+    try testing.expect(mem.find(u8, out, "\"message\":\"flushed\"") != null);
+    try testing.expectEqual(@as(usize, 1), mem.countScalar(u8, out, '\n'));
+    try testing.expectEqual(@as(u64, 0), logger.dropped());
+}
+
+test "sync mode counts a failed flush and buffered bytes still emerge later" {
+    var sink: TestSink = undefined;
+    sink.init(512);
+    sink.fail_flush = true;
+    var logger: SyncJsonLog = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &sink.writer, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    logger.info(.net, "first", .{});
+    try testing.expectEqual(@as(u64, 1), logger.dropped());
+    try testing.expectEqual(@as(usize, 0), sink.out_len);
+    try testing.expect(sink.writer.end > 0);
+
+    logger.info(.net, "second", .{});
+    logger.info(.net, "third", .{});
+    try testing.expectEqual(@as(u64, 1), logger.dropped());
+
+    const out = sink.written();
+    try testing.expectEqual(@as(usize, 3), mem.countScalar(u8, out, '\n'));
+    var lines: usize = 0;
+    var iter = mem.splitScalar(u8, out, '\n');
+    while (iter.next()) |line| {
+        if (line.len == 0) continue;
+        const parsed = try json.parseFromSlice(json.Value, testing.allocator, line, .{});
+        defer parsed.deinit();
+        lines += 1;
+    }
+    try testing.expectEqual(@as(usize, 3), lines);
+}
+
+test "sync mode separates a partial line after a failed write" {
+    var sink: TestSink = undefined;
+    sink.init(0);
+    sink.fail_drains = 1;
+    sink.partial_drain = true;
+    var logger: SyncJsonLog = undefined;
+    try logger.init(testing.allocator, testing.io, 8, .{ .sink = &sink.writer, .level = .info });
+    defer logger.deinit(testing.allocator);
+
+    setTimestamp(.fromNanoseconds(1737907200123 * time.ns_per_ms));
+    defer setTimestamp(.zero);
+
+    logger.info(.net, "first", .{});
+    logger.info(.net, "second", .{});
+    logger.info(.net, "third", .{});
+    try testing.expectEqual(@as(u64, 1), logger.dropped());
+
+    const out = sink.written();
+    try testing.expectEqual(@as(usize, 3), mem.countScalar(u8, out, '\n'));
+    var valid: usize = 0;
+    var iter = mem.splitScalar(u8, out, '\n');
+    while (iter.next()) |line| {
+        if (line.len == 0) continue;
+        const parsed = json.parseFromSlice(json.Value, testing.allocator, line, .{}) catch continue;
+        defer parsed.deinit();
+        const message = parsed.value.object.get("message").?.string;
+        if (valid == 0) {
+            try testing.expectEqualStrings("second", message);
+        } else {
+            try testing.expectEqualStrings("third", message);
+        }
+        valid += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), valid);
 }
 
 test "sync mode emits a truncation marker instead of dropping an overlong entry" {

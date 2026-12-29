@@ -194,9 +194,12 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
         /// payload needs no destination buffer sized for the whole output.
         /// The chunks use the same kernel as `encode`, and every group
         /// boundary stays inside one chunk except the final padding group.
+        /// Each call is a complete encoding: when a caller splits input
+        /// across calls, every piece except the last must be a multiple of
+        /// 3 bytes.
         pub fn encodeWriter(dest: *Io.Writer, source: []const u8) Io.Writer.Error!void {
-            // A multiple of 3 and of every kernel block, so non-final chunks
-            // never split a group and each chunk fills the kernel loops.
+            // A multiple of 3, so non-final chunks never split a group,
+            // and large enough to carry every kernel block.
             const chunk_size = 3 * 1024;
             var buffer: [encodedLen(chunk_size)]u8 = undefined;
             var rest = source;

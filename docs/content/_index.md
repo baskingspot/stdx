@@ -1165,7 +1165,7 @@ The wrapper inlines the typed body into the erased callback, so a fire costs one
 
 # Logging transport
 
-A worker thread that writes a log line cannot block on a slow consumer. `slot_ring.Mpsc` is a bounded, lock-free ring for that shape: many threads `acquire` a slot, write, and `commit`, and one consumer drains in order. Producers never block: a refused `acquire` returns `null` and the new message drops. The module is Linux only: it is `void` on other targets. `slot_size` is a comptime option, and it must be a multiple of the cache line. `init` rounds the slot count up to a power of two.
+A worker thread that writes a log line cannot block on a slow consumer. `slot_ring.Mpsc` is a bounded, lock-free ring for that shape: many threads `acquire` a slot, write, and `commit`, and one consumer drains in order. Ring producers never block: a refused `acquire` returns `null` and the new message drops. The module is Linux only: it is `void` on other targets. `slot_size` is a comptime option, and it must be a multiple of the cache line. `init` rounds the slot count up to a power of two.
 
 ## Pick the wake flavor
 
@@ -1199,7 +1199,7 @@ The ring is not a lossless queue. Overflow drops a message under either policy: 
 
 One consumer thread drains by position, in order. A producer stalled mid-write stalls the drain behind its position: the cost is dropped messages, never corrupted ones. There is no out-of-order drain and no parallel drain.
 
-Producers never block. An `acquire` either wins a slot or returns `null`, and the caller drops the message. Under `.drop_oldest`, a full ring displaces the oldest committed message instead, so the newest message wins. A stalled producer still refuses the claim, and so does a displacement that cannot win the cursor.
+Ring producers never block. An `acquire` either wins a slot or returns `null`, and the caller drops the message. Under `.drop_oldest`, a full ring displaces the oldest committed message instead, so the newest message wins. A stalled producer still refuses the claim, and so does a displacement that cannot win the cursor.
 
 The policy decides the read shape. Under `.drop_oldest`, the consumer reads through `read(buf)` and gets a copy inside the won cursor window. `.drop_new` hands out a borrowed slice from `read(read_pos)`: the single consumer owns the position, and nothing can take the slot before `release`.
 
@@ -1209,13 +1209,13 @@ Linux only. The `.eventfd` and `.futex` flavors wrap Linux syscalls, and the mod
 
 ## Log structured entries
 
-`log` layers structured logging over `slot_ring.Mpsc` with no private buffer or privileged path. Every entry carries a level, an optional comptime scope tag, a message, and a tuple of key-value fields. Producers never block. A full ring refuses the new entry and increments `dropped()`.
+`log` layers structured logging over `slot_ring.Mpsc` with no private buffer or privileged path. Every entry carries a level, an optional comptime scope tag, a message, and a tuple of key-value fields. In `.ring` mode producers never block. A full ring refuses the new entry and increments `dropped()`.
 
 Choose the format and the ring wake flavor at compile time in `log.Options`. Format is fixed at compile time. Level changes at runtime through `setLevel`. `.json` writes one JSON object per line with millisecond Unix timestamps. `.logfmt` writes colored lines with microsecond timestamps relative to `init`. `.trace` defaults to `false` so `trace(...)` call sites compile out before field reflection.
 
-`log.Options.mode` selects the delivery path at compile time. `.ring` is the default production path. `.sync` writes each entry on the producing thread to `Config.sink`, under a per-logger lock, and flushes it before the call returns. No ring is allocated, `drain` does nothing, and producer call sites are unchanged. Use it in diagnostic builds that must keep entries when a consumer stalls or the process crashes. The lock serializes logger writes to a shared sink such as `stdio.err`. Other code must not write to the same sink concurrently. A failed sink write or flush counts one `dropped` entry.
+`log.Options.mode` selects the delivery path at compile time. `.ring` is the default production path. `.sync` writes each entry on the producing thread to `Config.sink`, under a per-logger lock, and flushes it before the call returns. A producer waits while another holds the lock or while the sink write or flush runs. No ring is allocated, `drain` does nothing, and producer call sites are unchanged. Use it in diagnostic builds that must keep entries when a consumer stalls or the process crashes. The lock serializes logger writes to a shared sink such as `stdio.err`. Other code must not write to the same sink concurrently. A failed sink write or flush counts one `dropped` entry. Bytes the sink had buffered may still come out later. After a failed write, the next entry writes a newline first.
 
-A byte slice field carries a payload preview as structured data in both modes. Newlines and control bytes are escaped, so the entry stays one line in JSON and logfmt. The emitter serializes the bytes before the call returns, so the caller can reuse the source buffer. Use `log.limit(bytes, max_bytes)` for untrusted or unbounded string fields. JSON escaping expands control bytes and invalid UTF-8 up to six times. `limit` caps the encoded output on a UTF-8 codepoint boundary inside the serializer, so one hostile field cannot overflow the entry buffer.
+A byte slice field carries a payload preview as structured data in both modes. Newlines and control bytes are escaped, so the entry stays one line in JSON and logfmt. Invalid UTF-8 bytes become U+FFFD, so the preview is lossy. For exact bytes, encode them as hex or `base64` text in the field instead. The emitter serializes the bytes before the call returns, so the caller can reuse the source buffer. Use `log.limit(bytes, max_bytes)` for untrusted or unbounded string fields. JSON escaping expands control bytes and invalid UTF-8 up to six times. `limit` caps the encoded output on a UTF-8 codepoint boundary inside the serializer, so one hostile field cannot overflow the entry buffer.
 
 ## Share a tick timestamp
 
