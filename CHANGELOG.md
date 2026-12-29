@@ -8,6 +8,7 @@ All notable changes to stdx are recorded here. The format follows
 ### Added
 
 - `base64`: `Codec.encodeWriter` encodes through an `Io.Writer` in fixed-size chunks, so a large payload needs no destination buffer for the whole output. It uses the same vector kernel as `encode`.
+- `csv`: an RFC 4180 parser and writer with no allocator. `parse` fills caller-owned field and record arrays, `Reader` streams one record at a time through a reused field buffer, and `writeField` and `writeRecord` write fields and records through an `Io.Writer`. Quoted fields, doubled quotes, embedded CR and LF, CRLF and LF record endings, and `Options.delimiter` follow the grammar at the top of the module. Failures return a named error (`error.UnexpectedQuote`, `error.UnterminatedQuote`, `error.TrailingCharacters`, `error.InvalidLineEnding`, `error.InvalidDelimiter`, `error.FieldsFull`, `error.RecordsFull`, and `error.ScratchFull`) and fill `Diagnostics` with the byte offset, line, and column. `lineText` returns the text of a line for a message.
 - `log`: `Options.mode = .sync` writes each entry on the producing thread to `Config.sink` under a per-logger lock and flushes before the call returns, for diagnostic builds. It allocates no ring, keeps producer call sites unchanged, makes `drain` a no-op, and counts a sink write or flush failure in `dropped`.
 
 ## [0.12.0] - 2026-12-28

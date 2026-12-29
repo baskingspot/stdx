@@ -24,6 +24,7 @@ pub const BoundedWriter = @import("BoundedWriter.zig");
 pub const btree = @import("btree.zig");
 pub const buffer = @import("buffer.zig");
 pub const count_min = @import("count_min.zig");
+pub const csv = @import("csv.zig");
 pub const ct = @import("ct.zig");
 pub const cuckoo = @import("cuckoo.zig");
 pub const dotenv = @import("dotenv.zig");

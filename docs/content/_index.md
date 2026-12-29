@@ -15,6 +15,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Configuration files](#configuration-files): `dotenv.parse` reads a `.env` file against the strict grammar or the `.ruby` dialect direnv accepts, returns borrowed slices, and reports the line that does not fit. `parseExpanded` adds direnv variable expansion through a caller-supplied lookup.
 - [Shell text](#shell-text): `shell.quote` writes one value as one shell word for POSIX `sh`, bash and zsh, or fish, so an `export` line or a `sh -c` command reads back unchanged. `shell.expand` reads the `$name` references a shell would expand.
 - [JSON with comments](#json-with-comments): `jsonc.parseFromSlice` reads a config file with `//` and `/* */` comments and trailing commas, and keeps every byte offset so `std.json` errors point at the right line and column in the source.
+- [CSV](#csv): `csv.parse` and `csv.Reader` read RFC 4180 quoting with a configurable delimiter into caller-owned storage, and `csv.writeField` and `csv.writeRecord` write the same form back.
 - [String dispatch](#string-dispatch): `enums.Open` and `enums.Closed` turn a byte-string list into an enum for a `switch`. `stringToEnum` matches an existing enum with fixed-length compares.
 - [Prefix matching](#match-a-prefix): `prefix_map.Map` stores byte prefixes in a compressed radix tree and returns the longest match.
 - [Initialize once](#initialize-once): `once.Cell` and `once.Lazy` set a value at most once. The `Sync` variants share it across threads, and `sync.Once` and `sync.Mutex` need no `Io`.
@@ -119,6 +120,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`BoundedWriter`](api/#stdx.BoundedWriter)                   | An `Io.Writer` over an allocated buffer with a hard byte limit. It fails at the limit instead of growing.                                                                           |
 | [`buffer`](api/#stdx.buffer)                                 | Fixed-capacity buffers. `Array` owns its storage. `Slice` and `Queue` borrow it, and `Queue` consumes from the front.                                                               |
 | [`count_min`](api/#stdx.count_min)                           | Fixed-capacity Count-Min Sketches for approximate frequency counts, with conservative updates, merging, and halving.                                                                |
+| [`csv`](api/#stdx.csv)                                       | RFC 4180 quoting with a configurable delimiter: `parse` and `Reader` fill caller-owned arrays with no allocator, and `writeField` and `writeRecord` write the same form back.       |
 | [`ct`](api/#stdx.ct)                                         | Constant-time masks over integers, arrays, and slices: masked compares, select and swap, a value barrier, and a masked table read.                                                  |
 | [`cuckoo`](api/#stdx.cuckoo)                                 | Fixed-capacity Cuckoo filters: approximate membership with removal and SIMD bucket probes.                                                                                          |
 | [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser for the strict grammar and the `.ruby` grammar direnv accepts: borrowed slices, expansion as a caller-supplied layer, and the line number when a line does not fit. |
@@ -637,6 +639,44 @@ A `std.json` position is available only through `std.json.Diagnostics`. Build a 
 The scrub handles comments, trailing commas, and a UTF-8 BOM at offset 0. Every other byte reaches `std.json` unchanged.
 
 JSON5 features need a real parser and stay out: single quotes, unquoted keys, hexadecimal numbers, `NaN`, `Infinity`, and a leading or trailing decimal point. A document with one of them returns an error from `std.json`.
+
+# CSV
+
+CSV is RFC 4180 quoting with a delimiter you choose. `csv` reads a source into caller-owned arrays and writes the same form back. The core allocates nothing. It does not enforce a column count or treat the first record as a header, because that policy belongs to the caller.
+
+## Parse a CSV file
+
+`csv.parse` takes the source bytes, a flat field array, a record array, a scratch buffer, and `Options`. It returns a `Doc` value and fills both arrays in file order. Records end at CRLF or LF outside quotes. One source can mix both forms. An empty line is a record with one empty bare field.
+
+A bare field runs to the next delimiter, CR, LF, or the end of the source. A field that starts with `"` is quoted. Inside quotes, `""` decodes to one `"`, and a delimiter, CR, or LF is data. Spaces and tabs are part of a field and are never trimmed. After a closing quote, the next byte must be the delimiter, a line ending, or the end of the source. Any other byte returns `error.TrailingCharacters`.
+
+Set `Options.delimiter` to split on another byte, such as `;` or a tab. A delimiter of `"`, CR, or LF returns `error.InvalidDelimiter`. Set `Options.diagnostics` to a `Diagnostics` value to receive the byte offset, the 1-based line, the 1-based column, and the problem of a failure. A successful parse leaves that value untouched. `lineText` returns one line without its terminator.
+
+`error.UnexpectedQuote` marks a quote inside a bare field. `error.UnterminatedQuote` marks a quoted field with no closing quote. `error.InvalidLineEnding` marks a CR outside quotes with no LF after it.
+
+A bare field, and a quoted field with no doubled quote, is a slice of the source. A field with a doubled quote is decoded into the scratch buffer. `source.len` bytes of scratch suffice for `parse`, because decoding only shrinks a field. A full array returns `error.FieldsFull` or `error.RecordsFull` at the start of the field or record that does not fit. A full scratch returns `error.ScratchFull` at the opening quote of the field that needs it.
+
+```zig
+{{ load_data(path="examples/csv_parse.zig", format="plain") | trim_end }}
+```
+
+## Write a CSV file
+
+`csv.writeField` writes one field to an `*Io.Writer`. `csv.writeRecord` writes a record: each field through `writeField`, the delimiter between fields, and the line ending at the end. A field is quoted when it is empty or contains the delimiter, a double quote, CR, or LF. Inside the quotes, a double quote becomes `""`. Every other byte is written as it is.
+
+`Options.line_ending` picks CRLF, the default, or LF. The writer validates the delimiter before it writes a byte, so `error.InvalidDelimiter` leaves the writer unchanged. A record with zero fields writes only the line ending, because the grammar has no zero-field record.
+
+```zig
+{{ load_data(path="examples/csv_roundtrip.zig", format="plain") | trim_end }}
+```
+
+## Stream records
+
+`csv.Reader` is the scanner under `parse`. `init` takes a field buffer, a scratch buffer, and `Options`. `next` returns the next record as a slice of that buffer, or null at the end of the source. Field slices stay valid until the next call to `next`, which rewinds the scratch buffer. The delimiter rules and the errors are the same as `parse`.
+
+```zig
+{{ load_data(path="examples/csv_stream.zig", format="plain") | trim_end }}
+```
 
 # String dispatch
 
