@@ -32,6 +32,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, a `std.log` hook, and a build-time synchronous mode for diagnostic builds over it.
+- [Logfmt](#logfmt): `logfmt.parse` reads one line of `key=value` pairs into caller-owned entries and reports the byte that does not fit. `logfmt.write` writes entries back as one line.
 - [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
 - [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, sentinel-packed optionals, secure random, and buffered stdio.
 
@@ -132,6 +133,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`json`](api/#stdx.json)                                     | Single-pass JSON string encoding with 16-byte SIMD ASCII scans, `\uFFFD` replacement for invalid UTF-8, output-byte caps, and a streaming `StringWriter`.                           |
 | [`jsonc`](api/#stdx.jsonc)                                   | JSON with `//` and `/* */` comments and trailing commas. The scrub keeps every byte offset for `std.json` diagnostics.                                                              |
 | [`log`](api/#stdx.log)                                       | Structured JSON and logfmt logging over `slot_ring.Mpsc` or a sync diagnostic mode: `Logger`, `Singleton`, a `std.log` hook, cached timestamps, and capped fields. Linux only.      |
+| [`logfmt`](api/#stdx.logfmt)                                 | A strict logfmt parser and writer: `parse` reads one line of `key=value` pairs into borrowed entries, and `write` writes entries back as one line. No allocator.                    |
 | [`lru`](api/#stdx.lru)                                       | A fixed-capacity LRU cache with no allocator and no eviction callback.                                                                                                              |
 | [`mem`](api/#stdx.mem)                                       | Fixed-size byte values, memory scans, and a word-boundary search that takes the byte class from the caller.                                                                         |
 | [`multi_array`](api/#stdx.multi_array)                       | Struct-of-arrays types with the storage inside the value.                                                                                                                           |
@@ -1236,6 +1238,36 @@ Call `init` before you log or start threads, and call `deinit` only after every 
 ```
 
 Drop to `slot_ring.Mpsc` directly when you need `.drop_oldest`, custom binary payloads, or a format that `log` does not emit.
+
+# Logfmt
+
+Logfmt is one line of `key=value` pairs: a bare key, `key=`, `key=value`, or `key="quoted value"`, separated by spaces or tabs. `log` writes a colored development form of it, and `logfmt` reads and writes the plain grammar with no allocator. The grammar is written out at the top of the module.
+
+## Parse a logfmt line
+
+`logfmt.parse` takes the source bytes, an array of `Entry`, a scratch buffer, and `ParseOptions`, and returns a `Doc`. One source holds several lines separated by LF or CRLF, and a blank line yields no entries. A key, a bare value, and a quoted value without an escape are slices of the source. A quoted value with an escape is decoded into the scratch buffer. Decoding never produces more bytes than the quoted text, so a buffer of `source.len` bytes always suffices.
+
+`Entry.value` is null for a bare key, an empty slice for `key=`, and the value bytes otherwise. Duplicate keys stay in source order, and `Doc.get` returns the last entry for a key. A bare-key entry is present, with `value == null`, and an absent key returns null.
+
+A failed parse returns one of `Error`. Set `diagnostics` in `ParseOptions` to receive a `Diagnostics` value with the original byte `offset`, the 1-based `line`, the 1-based byte `column`, and the `problem`. A successful parse leaves the value untouched. `message` names the problem for a log line, and `lineText` returns the source line without its terminator.
+
+`Error.InvalidKey` covers an empty key, `=`, `"`, 0x7f, and control bytes in a key. `Error.InvalidValue` covers `=` and `"` in a bare value. `Error.InvalidCharacter` covers a control byte in a bare value, and a raw byte below 0x20 inside a quoted value. `Error.InvalidLineEnding` covers a lone CR outside quotes. `Error.UnterminatedQuote`, `Error.InvalidEscape`, and `Error.TrailingCharacters` cover quoted values. `Error.EntriesFull` and `Error.ScratchFull` report caller capacity that is too small.
+
+```zig
+{{ load_data(path="examples/logfmt_parse.zig", format="plain") | trim_end }}
+```
+
+## Write a logfmt line
+
+`logfmt.writeEntry(w, entry)` writes one entry to an `*Io.Writer`. `logfmt.write(w, entries)` writes one line of entries with a single space between pairs and no trailing newline. A null value writes the bare key, and an empty value writes `key=`. A value is quoted when any byte is at or below 0x20, or is `=`, `"`, or 0x7f. Quoted output escapes `"`, `\`, LF, CR, and tab. Other control bytes and 0x7f become `\u00xx` with lowercase hex digits, and bytes from 0x80 to 0xff pass through raw.
+
+An invalid key returns `error.InvalidKey` before the writer receives a byte. `write` checks every key first and then writes each entry through `writeEntry`, so a bad key leaves the writer untouched.
+
+```zig
+{{ load_data(path="examples/logfmt_roundtrip.zig", format="plain") | trim_end }}
+```
+
+The written line parses back to the same keys and values. A bare key stays a null value, and `key=` stays an empty value.
 
 # Terminal color
 

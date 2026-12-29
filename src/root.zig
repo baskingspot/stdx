@@ -35,6 +35,7 @@ pub const heap = @import("heap.zig");
 pub const intern = @import("intern.zig");
 pub const json = @import("json.zig");
 pub const jsonc = @import("jsonc.zig");
+pub const logfmt = @import("logfmt.zig");
 pub const lru = @import("lru.zig");
 pub const mem = @import("mem.zig");
 pub const multi_array = @import("multi_array.zig");

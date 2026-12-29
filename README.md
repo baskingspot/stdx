@@ -37,6 +37,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Timekeeping](https://baskingspot.dev/stdx/#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, RFC 3339 formatting, Go-style duration text, and a log rate limiter.
 - [Timers](https://baskingspot.dev/stdx/#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
 - [Logging transport](https://baskingspot.dev/stdx/#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, a `std.log` hook, and a build-time synchronous mode for diagnostic builds over it.
+- [Logfmt](https://baskingspot.dev/stdx/#logfmt): `logfmt.parse` reads one line of `key=value` pairs into caller-owned entries and reports the byte that does not fit. `logfmt.write` writes entries back as one line.
 - [Terminal color](https://baskingspot.dev/stdx/#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
 - [Small modules](https://baskingspot.dev/stdx/#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools and bump arena, fixed-size byte values, sentinel-packed optionals, secure random, and buffered stdio.
 
