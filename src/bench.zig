@@ -26,6 +26,8 @@ const log = @import("log_bench.zig");
 const logfmt = @import("logfmt_bench.zig");
 const lru = @import("lru_bench.zig");
 const mem = @import("mem_bench.zig");
+const memchr = @import("memchr_bench.zig");
+const memmem = @import("memmem_bench.zig");
 const multi_array = @import("multi_array_bench.zig");
 const net = @import("net_bench.zig");
 const prefix_map = @import("prefix_map_bench.zig");
@@ -67,6 +69,8 @@ pub fn benchmarkMain(b: *testingx.B) !void {
     try b.addMod(logfmt);
     try b.addMod(lru);
     try b.addMod(mem);
+    try b.addMod(memchr);
+    try b.addMod(memmem);
     try b.addMod(multi_array);
     try b.addMod(net);
     try b.addMod(prefix_map);

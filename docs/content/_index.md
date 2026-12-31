@@ -34,7 +34,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, a `std.log` hook, and a build-time synchronous mode for diagnostic builds over it.
 - [Logfmt](#logfmt): `logfmt.parse` reads one line of `key=value` pairs into caller-owned entries and reports the byte that does not fit. `logfmt.write` writes entries back as one line.
 - [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
-- [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, sentinel-packed optionals, secure random, and buffered stdio.
+- [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, exact substring search, sentinel-packed optionals, secure random, and buffered stdio.
 
 This guide explains how to choose modules and combine them. The [API reference](api/) documents every symbol.
 
@@ -136,6 +136,8 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`logfmt`](api/#stdx.logfmt)                                 | A strict logfmt parser and writer: `parse` reads one line of `key=value` pairs into borrowed entries, and `write` writes entries back as one line. No allocator.                    |
 | [`lru`](api/#stdx.lru)                                       | A fixed-capacity LRU cache with no allocator and no eviction callback.                                                                                                              |
 | [`mem`](api/#stdx.mem)                                       | Fixed-size byte values, memory scans, and a word-boundary search that takes the byte class from the caller.                                                                         |
+| [`memchr`](api/#stdx.memchr)                                 | Exact first or last offset for one, two, or three bytes, with vector scans and a scalar fallback.                                                                                   |
+| [`memmem`](api/#stdx.memmem)                                 | Exact byte-string search with a linear worst-case: `find`, `rfind`, and a reusable allocation-free `Finder` that borrows the needle.                                                |
 | [`multi_array`](api/#stdx.multi_array)                       | Struct-of-arrays types with the storage inside the value.                                                                                                                           |
 | [`net`](api/#stdx.net)                                       | IPv4 addresses and CIDR prefixes, after Go's `net/netip`: parse, classify, order, step, and test containment. `Ip4Endpoint` holds octets and port; `HostPort` splits config text.   |
 | [`once`](api/#stdx.once)                                     | Set-once values and lazy initialization, single-threaded and thread-safe.                                                                                                           |
@@ -1413,6 +1415,16 @@ The module also adds vectorized scans. `findScalarLast` walks backwards and `fin
 {{ load_data(path="examples/mem_secret.zig", format="plain") | trim_end }}
 ```
 
+## Search bytes
+
+`memchr` returns the exact first or last offset of a byte in a slice. It finds one, two, or three byte values at once. A duplicate value is harmless. Every match is exact: `memchr` does not fold ASCII or return candidates that need a second check.
+
+`find`, `find2`, `find3`, and `count` reuse the vectorized forward paths in `std.mem` and `stdx.mem`. `rfind` reuses `stdx.mem.findScalarLast`. `rfind2` and `rfind3` add vector backwards scans for two and three bytes. The vector width comes from the build target at compile time. A target without vectors gets a scalar scan.
+
+```zig
+{{ load_data(path="examples/memchr_scan.zig", format="plain") | trim_end }}
+```
+
 ## Encode an optional with a sentinel
 
 `sentinel.Optional(T, sentinel)` is an optional `T` that stores the absent state in `T` itself. The type keeps the size and alignment of `T`, where `?T` adds a tag and padding for types such as `u32` or `i32`. `posix.OptionalFd` is `sentinel.Optional(posix.fd_t, -1)`.
@@ -1433,6 +1445,18 @@ A scan for a name in a script is not a scan for a substring. `source_env` is not
 
 ```zig
 {{ load_data(path="examples/mem_words.zig", format="plain") | trim_end }}
+```
+
+## Find a byte string
+
+`memmem.find` returns the first index where a byte string occurs, or null. `memmem.rfind` returns the last index. An empty needle matches at index 0 in `find` and at `haystack.len` in `rfind`. Bytes are opaque.
+
+`memmem.Finder.init(needle)` computes the search state once. The finder borrows the needle and allocates nothing. Call `find` for each haystack.
+
+The search uses the Two-Way algorithm, so the worst case is linear in the haystack and needle lengths. Periodic patterns cannot force quadratic work. The search does not read past either slice.
+
+```zig
+{{ load_data(path="examples/memmem_find.zig", format="plain") | trim_end }}
 ```
 
 ## Random bytes

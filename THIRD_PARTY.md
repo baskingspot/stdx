@@ -304,6 +304,38 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+## aho-corasick prefilter
+
+Upstream: <https://github.com/baskingspot/aho-corasick> (`src/Prefilter.zig`, commit `ebe89ac`).
+License: MIT, Copyright (c) 2026 baskingspot contributors.
+
+`src/memchr.zig` adapts the prefilter's block kernel for the two- and
+three-byte reverse scans: compare a vector chunk with each needle, OR the
+comparison masks, cast the bool vector to a lane bitmask, and take the last
+set lane. Zig adaptations: one generic kernel serves two or three needles, the
+block width comes from the target CPU instead of a fixed 16 lanes, the reverse
+scan uses `@clz`, and the scalar tail returns an exact byte offset.
+
+Copyright (c) 2026 baskingspot contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
 ## Design references
 
 These are designs stdx implemented on its own. No code was copied, so no
@@ -345,3 +377,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+`memchr` follows BurntSushi's Rust `memchr` crate for the API shape and the split into one-, two-, and three-byte scans. No code was copied. The crate is Unlicense or MIT.
