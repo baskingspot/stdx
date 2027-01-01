@@ -94,9 +94,8 @@ pub fn matchDeleted(bytes: *const [group_width]u8) Mask {
     return @bitCast(is_deleted);
 }
 
-/// The lanes holding an empty or deleted byte — the probe's stop
-/// condition. Equivalent to "top bit set", since every special byte in
-/// a table (or its mirror) has it and no full byte does.
+/// The lanes that can accept an entry during an in-place rebuild.
+/// Only `matchEmpty` can end a lookup. A tombstone keeps the probe alive.
 pub fn matchEmptyOrDeleted(bytes: *const [group_width]u8) Mask {
     const top: Group = @splat(0x80);
     const chunk: Group = bytes.*;

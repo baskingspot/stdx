@@ -10,33 +10,24 @@
 //! lanes that survive, and `matchEmpty` ends the walk. Probe positions follow
 //! hashbrown's triangular sequence (`stride += group_width; pos += stride`),
 //! which visits every group exactly once for the power-of-two bucket counts
-//! used here, so a walk is bounded by `bucket_count / group_width` group reads
-//! and sees every bucket.
+//! used here. A walk reads at most `max(1, bucket_count / group_width)` groups.
 //!
 //! Sizing: the bucket count is the smallest power of two at or above
 //! `ceil(requested * 8 / 7)`, floored at 8, so `capacity()` entries fit at no
-//! more than 7/8 load and at least one bucket stays empty. An insertion that
-//! would exceed that load allocates a table at double the bucket count and
-//! reinserts every live entry through the normal probe; the fresh table is
-//! all-empty, so growth is also where tombstones disappear. Churn without
-//! growth accumulates tombstones and lengthens probe paths, so `rehash`
-//! rebuilds the table at its current bucket count on demand.
+//! more than 7/8 load. The next insertion doubles the bucket count.
 //!
-//! Removal always writes a tombstone (Abseil's rule): groups align to each
-//! probe's own position, so writing `empty` could break another key's probe
-//! path, while the walk sees every bucket and so finds the tombstone and
-//! reuses it for the next insertion that crosses it.
+//! `remove` leaves a tombstone only if some probe group that covers the
+//! bucket has no empty lane. Otherwise every such probe already stops in
+//! that group, so the bucket can become empty. An insertion into an empty
+//! bucket clears tombstones in place when they cover more than 1/16 of
+//! the table.
 //!
-//! Storage is three heap arrays: the control bytes (one per bucket plus the
-//! mirrored tail), the keys, and the values. The only metadata is the 1-byte
-//! control tag: an entry's full hash is never stored and is recomputed from
-//! the key when a probe, a reinsertion or a growth needs it. Against
-//! `std.hash_map`, the pitch is group matching — one vector compare screens a
-//! whole probe step instead of one key per step — and no per-entry hash
-//! storage.
+//! Three heap arrays hold the control bytes, keys and values. Each bucket
+//! has one byte of metadata. Growth and cleanup recompute the full hash
+//! from the key.
 //!
 //! Iteration is in bucket order, not insertion order: entries move between
-//! buckets as tombstones are reused and as the table grows. Contrast
+//! buckets when the table grows or clears tombstones. Contrast
 //! `bounded_array_hash_map.Auto`, which iterates in insertion order.
 
 const std = @import("std");
@@ -44,6 +35,7 @@ const assert = std.debug.assert;
 const AutoContext = std.hash_map.AutoContext;
 const StringContext = std.hash_map.StringContext;
 const math = std.math;
+const mem = std.mem;
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
 
@@ -105,33 +97,21 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
         bucket_count: usize,
         /// Number of live entries.
         used: usize,
+        /// Number of buckets that hold a tombstone.
+        tombstones: usize,
         context: Context,
 
         /// A map containing no entries. The context is undefined, as in
         /// `std.PriorityQueue.empty`; use `initContext` to set it. Reads and
         /// `count` work without allocating; the first insertion allocates
         /// the initial table.
-        pub const empty: Self = .{
-            .ctrl = &.{},
-            .keys = &.{},
-            .values = &.{},
-            .bucket_count = 0,
-            .used = 0,
-            .context = undefined,
-        };
+        pub const empty: Self = initContext(undefined);
 
         /// Initialize and return a map with a default-initialized context.
         /// Convenience for stateless contexts such as
         /// `std.hash_map.AutoContext` and `std.hash_map.StringContext`;
         /// contexts that carry state must use `initContext`.
-        pub const init: Self = .{
-            .ctrl = &.{},
-            .keys = &.{},
-            .values = &.{},
-            .bucket_count = 0,
-            .used = 0,
-            .context = .{},
-        };
+        pub const init: Self = initContext(.{});
 
         /// Initialize and return a map with `context`.
         pub fn initContext(context: Context) Self {
@@ -141,6 +121,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
                 .values = &.{},
                 .bucket_count = 0,
                 .used = 0,
+                .tombstones = 0,
                 .context = context,
             };
         }
@@ -193,7 +174,8 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
             deleted: ?usize = null,
         };
 
-        fn probe(self: *const Self, key: K) Probe {
+        // Lookups do not need the insertion slot or tombstone bookkeeping.
+        inline fn probe(self: *const Self, key: K) Probe {
             // The empty map has no table to walk and no hash to spend; the
             // one caller that could insert (getOrPut) allocates first and
             // probes again.
@@ -244,10 +226,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
             };
         }
 
-        /// Double the bucket count. Called when live entries fill the
-        /// capacity (or, for the empty map, when the first entry arrives);
-        /// the reinsertion into the fresh table is where tombstones
-        /// disappear.
+        /// Double the bucket count, or allocate the first table.
         fn grow(self: *Self, gpa: Allocator) Allocator.Error!void {
             const new_buckets = if (self.bucket_count == 0) 8 else self.bucket_count * 2;
             try self.resize(gpa, new_buckets);
@@ -256,15 +235,10 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
         /// Rebuild the table at its current bucket count, clearing every
         /// tombstone.
         ///
-        /// Churn — removals with no growth — leaves tombstones behind, and
-        /// each one lengthens the probe path of a key that crosses it. Call
-        /// this when a long-lived map holds few live entries after many
-        /// removals. Capacity and bucket count do not change, so a map at its
-        /// load limit cannot grow here.
-        ///
-        /// Pointers into the table — from `getPtr`, `getOrPut`, or an iterator
-        /// — are invalidated, and bucket order changes. An empty map is
-        /// untouched.
+        /// After a batch of removals, this clears tombstones even if no new
+        /// insertions trigger automatic cleanup. If the map has storage,
+        /// `rehash` allocates a fresh table and invalidates all pointers
+        /// into the old one.
         pub fn rehash(self: *Self, gpa: Allocator) Allocator.Error!void {
             if (self.bucket_count == 0) return;
             try self.resize(gpa, self.bucket_count);
@@ -293,8 +267,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
             self.keys = new_keys;
             self.values = new_values;
             self.bucket_count = new_buckets;
-            self.used = 0;
-            @memset(new_ctrl, swiss.empty);
+            self.clearRetainingCapacity();
 
             for (0..old_buckets) |slot| {
                 if (old_ctrl[slot] >= swiss.empty) continue;
@@ -309,11 +282,9 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
             gpa.free(old_values);
         }
 
-        /// Insert `key`, which the map does not contain, into a table that
-        /// has just grown. The walk must land on an empty bucket: the fresh
-        /// table has no tombstones and holds fewer entries than its
-        /// capacity.
-        fn insertAfterGrow(self: *Self, key: K) GetOrPutResult {
+        /// After growth or cleanup the table has no tombstones and the
+        /// original probe no longer identifies a free slot.
+        fn insertAfterRebuild(self: *Self, key: K) GetOrPutResult {
             const retry = self.probe(key);
             assert(retry.found == null);
             return self.insertAt(retry.insert.?, key, retry.hash);
@@ -360,30 +331,79 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
                 // though the table still has empty or deleted bytes: double
                 // it, which re-places every live entry in a fresh table.
                 try self.grow(gpa);
-                return self.insertAfterGrow(key);
+                return self.insertAfterRebuild(key);
             }
-            const slot = first.deleted orelse first.insert orelse {
-                // The walk found no landing, so every bucket is full. The
-                // load check above prevents this state; doubling is the
-                // correct recovery if it ever happens.
-                try self.grow(gpa);
-                return self.insertAfterGrow(key);
-            };
-            return self.insertAt(slot, key, first.hash);
+            if (first.deleted) |slot| {
+                self.tombstones -= 1;
+                return self.insertAt(slot, key, first.hash);
+            }
+            // Live entries take at most 7/8 of the buckets. Allow another
+            // 1/16 for tombstones to amortize the rebuild even at capacity.
+            // That leaves at least 1/16 empty to stop misses.
+            if (self.tombstones > self.bucket_count / 16) {
+                self.rehashInPlace();
+                return self.insertAfterRebuild(key);
+            }
+            return self.insertAt(first.insert.?, key, first.hash);
         }
 
-        /// Remove `key`. Returns false when `key` is absent. The bucket
-        /// becomes a tombstone.
+        fn rehashInPlace(self: *Self) void {
+            // Include the mirror. From here on, `deleted` means a live
+            // entry that still needs a place. Each step settles one entry.
+            for (self.ctrl) |*byte| {
+                byte.* = if (byte.* < swiss.empty) swiss.deleted else swiss.empty;
+            }
+            for (0..self.bucket_count) |slot| {
+                while (self.ctrl[slot] == swiss.deleted) {
+                    const hash = self.context.hash(self.keys[slot]);
+                    const target = self.rehashTarget(hash, slot);
+                    const previous = self.ctrl[target];
+                    self.setCtrl(target, swiss.full(hash));
+                    if (target == slot) break;
+                    if (previous == swiss.empty) {
+                        self.keys[target] = self.keys[slot];
+                        self.values[target] = self.values[slot];
+                        self.setCtrl(slot, swiss.empty);
+                        break;
+                    }
+                    // The displaced entry is still pending at `slot`.
+                    mem.swap(K, &self.keys[slot], &self.keys[target]);
+                    mem.swap(V, &self.values[slot], &self.values[target]);
+                }
+            }
+            self.tombstones = 0;
+        }
+
+        fn rehashTarget(self: *const Self, hash: u64, slot: usize) usize {
+            const mask = self.bucket_count - 1;
+            var pos = @as(usize, @truncate(hash)) & mask;
+            var stride: usize = 0;
+            for (0..@max(1, self.bucket_count / group_width)) |_| {
+                // A lookup checks every matching lane before it stops at
+                // an empty. An entry in this group can stay where it is.
+                if (((slot -% pos) & mask) < group_width) return slot;
+                const bytes = self.ctrl[pos..][0..group_width];
+                if (swiss.firstSet(swiss.matchEmptyOrDeleted(bytes))) |lane| {
+                    return (pos + lane) & mask;
+                }
+                stride += group_width;
+                pos = (pos + stride) & mask;
+            }
+            unreachable;
+        }
+
+        /// Remove `key`. Returns false when `key` is absent.
         pub fn remove(self: *Self, key: K) bool {
-            const result = self.probe(key);
-            const slot = result.found orelse return false;
-            // Always a tombstone — Abseil's rule. Writing `empty` here could
-            // break another key's probe: groups align to each probe's own
-            // position, so the finding probe's group having an empty says
-            // nothing about every other window covering this slot. The walk
-            // sees every bucket, so the next insertion on such a path finds
-            // the tombstone and reuses it; growth reclaims all of them.
-            self.setCtrl(slot, swiss.deleted);
+            const slot = self.probe(key).found orelse return false;
+            // Each probe has its own alignment. A run of nonempty buckets
+            // through this slot can carry a probe past it only if a whole
+            // group fits in the run. Count the slot on the right.
+            const before = (slot -% group_width) & (self.bucket_count - 1);
+            const left: u8 = @clz(swiss.matchEmpty(self.ctrl[before..][0..group_width]));
+            const right: u8 = @ctz(swiss.matchEmpty(self.ctrl[slot..][0..group_width]));
+            const keep = left + right >= group_width;
+            self.setCtrl(slot, if (keep) swiss.deleted else swiss.empty);
+            self.tombstones += @intFromBool(keep);
             self.used -= 1;
             return true;
         }
@@ -393,6 +413,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
         pub fn clearRetainingCapacity(self: *Self) void {
             @memset(self.ctrl, swiss.empty);
             self.used = 0;
+            self.tombstones = 0;
         }
 
         /// Remove all entries and release the storage, returning to the
@@ -401,11 +422,7 @@ pub fn Custom(comptime Context: type, comptime K: type, comptime V: type) type {
             gpa.free(self.ctrl);
             gpa.free(self.keys);
             gpa.free(self.values);
-            self.ctrl = &.{};
-            self.keys = &.{};
-            self.values = &.{};
-            self.bucket_count = 0;
-            self.used = 0;
+            self.* = initContext(self.context);
         }
 
         /// Grow so that `expected` entries fit without another allocation;
@@ -895,8 +912,37 @@ fn countCtrl(map: anytype, tag: u8) usize {
     return total;
 }
 
+test "steady replacement leaves room for misses without another allocation" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    const gpa = failing.allocator();
+    var map: Auto(u16, u32) = .empty;
+    defer map.deinit(gpa);
+
+    const live = 224;
+    try map.ensureTotalCapacity(gpa, live);
+    failing.fail_index = failing.alloc_index;
+    for (0..live) |key| try map.put(gpa, @intCast(key), @intCast(key * 10));
+
+    for (0..20) |cycle| {
+        const start = cycle * live;
+        for (start..start + live) |oldest| {
+            try testing.expect(map.remove(@intCast(oldest)));
+            const next = oldest + live;
+            try map.put(gpa, @intCast(next), @intCast(next * 10));
+        }
+        try testing.expectEqual(live, map.count());
+        try testing.expect(countCtrl(&map, swiss.empty) >= map.bucket_count / 16);
+        try testing.expectEqual(countCtrl(&map, swiss.deleted), map.tombstones);
+        for (start..start + live) |key| {
+            try testing.expect(!map.contains(@intCast(key)));
+            const expected: ?u32 = @intCast((key + live) * 10);
+            try testing.expectEqual(expected, map.get(@intCast(key + live)));
+        }
+    }
+}
+
 test "rehash clears tombstones at the current capacity" {
-    var map: Auto(u32, u32) = .empty;
+    var map: Custom(ConstHashContext, u16, u32) = .empty;
     defer map.deinit(testing.allocator);
 
     // Fill, then remove most of it: a low live count, many tombstones, and no
@@ -907,13 +953,14 @@ test "rehash clears tombstones at the current capacity" {
     for (0..48) |key| try testing.expect(map.remove(@intCast(key)));
 
     try testing.expectEqual(@as(usize, 8), map.count());
-    try testing.expectEqual(@as(usize, 48), countCtrl(&map, swiss.deleted));
+    try testing.expect(countCtrl(&map, swiss.deleted) > 0);
 
     try map.rehash(testing.allocator);
 
     // Every tombstone is gone, the storage is the same size, and the live
     // entries are all still there.
     try testing.expectEqual(@as(usize, 0), countCtrl(&map, swiss.deleted));
+    try testing.expectEqual(0, map.tombstones);
     try testing.expectEqual(buckets, map.bucket_count);
     try testing.expectEqual(capacity, map.capacity());
     try testing.expectEqual(@as(usize, 8), map.count());
@@ -1113,7 +1160,7 @@ const ConstHashContext = struct {
 const WrapHashContext = struct {
     pub fn hash(self: WrapHashContext, key: u16) u64 {
         _ = self;
-        return (@as(u64, key) << 57) | (key & 0xF);
+        return (@as(u64, key) << 57) | key;
     }
 
     pub fn eql(self: WrapHashContext, a: u16, b: u16) bool {
@@ -1367,10 +1414,11 @@ test "wrapped probe" {
     try testing.expectEqual(@as(usize, 8), map.bucket_count);
     try testing.expectEqual(@as(usize, 7), map.count());
 
-    // Remove two keys, then insert wrapped keys that reuse the tombstones
-    // the wrapped probes left behind.
+    // One group sees the whole table, so neither removal needs a tombstone.
     try testing.expect(map.remove(0));
     try testing.expect(map.remove(2));
+    try testing.expectEqual(0, countCtrl(&map, swiss.deleted));
+    map.rehashInPlace();
     try map.put(testing.allocator, 23, 230);
     try map.put(testing.allocator, 31, 310);
     try testing.expectEqual(@as(usize, 8), map.bucket_count);
@@ -1382,6 +1430,46 @@ test "wrapped probe" {
     try testing.expectEqual(@as(?u32, null), map.get(0));
     try testing.expectEqual(@as(?u32, null), map.get(2));
     try testing.expectEqual(@as(usize, 7), map.count());
+}
+
+test "a wrapped probe can cross another key's home bucket" {
+    var map: Custom(WrapHashContext, u16, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    try map.ensureTotalCapacity(testing.allocator, 56);
+
+    // Fill buckets 63 and 0..14. Key 127 starts at 63 and must probe
+    // past bucket 10, even though the group that starts at 10 has space.
+    try map.put(testing.allocator, 63, 630);
+    for (0..15) |i| try map.put(testing.allocator, @intCast(i), @intCast(i * 10));
+    try map.put(testing.allocator, 127, 1270);
+    try testing.expect(map.remove(10));
+    try testing.expectEqual(@as(?u32, 1270), map.get(127));
+
+    // The rebuild reaches 127 before 63. Both want bucket 63, so 127
+    // displaces the pending key and 63 must find a second home.
+    map.rehashInPlace();
+    try testing.expectEqual(0, countCtrl(&map, swiss.deleted));
+    try testing.expectEqual(@as(?u32, 1270), map.get(127));
+    try testing.expectEqual(@as(?u32, 630), map.get(63));
+    try testing.expect(!map.contains(10));
+    for (0..15) |i| {
+        if (i != 10) try testing.expectEqual(@as(?u32, @intCast(i * 10)), map.get(@intCast(i)));
+    }
+}
+
+test "removal at the end of a full group preserves the next probe" {
+    var map: Custom(WrapHashContext, u16, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    try map.ensureTotalCapacity(testing.allocator, 56);
+
+    // Push 64 past buckets 0..16. After cleanup the first group still
+    // has no empty lane, but bucket 16 is free.
+    for (0..17) |i| try map.put(testing.allocator, @intCast(i), @intCast(i));
+    try map.put(testing.allocator, 64, 640);
+    try testing.expect(map.remove(16));
+    map.rehashInPlace();
+    try testing.expect(map.remove(15));
+    try testing.expectEqual(@as(?u32, 640), map.get(64));
 }
 
 test "tombstone reuse safety" {

@@ -332,6 +332,8 @@ For string keys, use std unless you want one of those properties from `static_ma
 
 `swiss` is a resizable hash map. Every call that can allocate takes the allocator, and the value does not store it. The map keeps the key slices that you give it, so the keys must outlive the map.
 
+An insertion can move entries even when the map has spare capacity. If you replace keys at a steady size, the map clears tombstones without another allocation.
+
 ```zig
 {{ load_data(path="examples/containers_swiss_map.zig", format="plain") | trim_end }}
 ```

@@ -131,3 +131,46 @@ pub fn benchmarkSwissGrow(b: *testingx.B) !void {
 }
 
 const growth_target = 1024;
+
+// Keep 104,000 live keys in 131,072 buckets. Replace the whole key set
+// twenty times before the timer starts so a short run still sees churn.
+const live = 104_000;
+const replaced = 20 * live;
+const ReplacementMap = swiss.Auto(u64, u64);
+
+fn replace(map: *ReplacementMap, gpa: Allocator, oldest: u64) !void {
+    if (!map.remove(oldest)) return error.MissingKey;
+    const next = oldest + live;
+    try map.put(gpa, next, next);
+}
+
+fn fillAndReplace(map: *ReplacementMap, gpa: Allocator) !void {
+    try map.ensureTotalCapacity(gpa, live);
+    for (0..live) |key| try map.put(gpa, key, key);
+    for (0..replaced) |key| try replace(map, gpa, key);
+}
+
+pub fn benchmarkSwissReplace(b: *testingx.B) !void {
+    var map: ReplacementMap = .empty;
+    defer map.deinit(b.allocator);
+    try fillAndReplace(&map, b.allocator);
+    var oldest: u64 = replaced;
+    while (try b.loop()) {
+        try replace(&map, b.allocator, oldest);
+        oldest += 1;
+    }
+    b.keepAlive(map.count());
+}
+
+pub fn benchmarkSwissMissAfterReplace(b: *testingx.B) !void {
+    var map: ReplacementMap = .empty;
+    defer map.deinit(b.allocator);
+    try fillAndReplace(&map, b.allocator);
+    var missing: u64 = 1 << 63;
+    var sink: u64 = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        if (map.get(missing)) |v| sink +%= v;
+        missing += 1;
+    }
+}
