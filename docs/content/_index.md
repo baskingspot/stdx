@@ -34,7 +34,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, a `std.log` hook, and a build-time synchronous mode for diagnostic builds over it.
 - [Logfmt](#logfmt): `logfmt.parse` reads one line of `key=value` pairs into caller-owned entries and reports the byte that does not fit. `logfmt.write` writes entries back as one line.
 - [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
-- [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash and CRC-32C, the heap pools, fixed-size byte values, exact substring search, sentinel-packed optionals, secure random, and buffered stdio.
+- [Small modules](#small-modules): single-pass JSON string encoding, a bounded writer, rapidhash, XXH3-128, and CRC-32C, the heap pools, fixed-size byte values, exact substring search, sentinel-packed optionals, secure random, and buffered stdio.
 
 This guide explains how to choose modules and combine them. The [API reference](api/) documents every symbol.
 
@@ -127,7 +127,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser for the strict grammar and the `.ruby` grammar direnv accepts: borrowed slices, expansion as a caller-supplied layer, and the line number when a line does not fit. |
 | [`enums`](api/#stdx.enums)                                   | Switch on a byte string: generate an open or closed enum from a list, or look up an existing enum.                                                                                  |
 | [`fmt`](api/#stdx.fmt)                                       | Strict parsing for integers and booleans (`atoi`, `parseBool`), and comptime hex decoding.                                                                                          |
-| [`hash`](api/#stdx.hash)                                     | `RapidHash`: rapidhash V3, plus std-style hash-map contexts. `crc32c`: CRC-32C, one-shot or continued from a stored digest.                                                         |
+| [`hash`](api/#stdx.hash)                                     | `RapidHash`: rapidhash V3, plus std-style hash-map contexts. `XxHash3_128`: seeded one-shot XXH3-128 matching libxxhash. `crc32c`: CRC-32C, one-shot or continued.                  |
 | [`heap`](api/#stdx.heap)                                     | `SlabAllocator`, `SizeClassPool`, and the single-threaded `Bump` arena.                                                                                                             |
 | [`intern`](api/#stdx.intern)                                 | A string pool with stable `u32` ids. Names are copied into chunks, so an intern allocates only when a chunk fills.                                                                  |
 | [`json`](api/#stdx.json)                                     | Single-pass JSON string encoding with 16-byte SIMD ASCII scans, `\uFFFD` replacement for invalid UTF-8, output-byte caps, and a streaming `StringWriter`.                           |
@@ -1357,6 +1357,16 @@ The kernel comes from the build target. x86-64 with SSE4.2 and aarch64 with the 
 
 ```zig
 {{ load_data(path="examples/hash_crc32c.zig", format="plain") | trim_end }}
+```
+
+## Check a file with XXH3
+
+`hash.XxHash3_128.hash(seed, input)` computes XXH3-128, xxHash's 128-bit non-cryptographic hash. Use it for a checksum stored by a tool that writes XXH3-128, such as `xxhsum -H2`. It is not a signature.
+
+The return type is `u128`: the low 64 bits hold libxxhash's `low64` and the high 64 bits hold its `high64`. Pass seed 0 to match `XXH3_128bits`; every other seed matches `XXH3_128bits_withSeed`. The digest matches libxxhash 0.8.4 on every length route and on unaligned input.
+
+```zig
+{{ load_data(path="examples/hash_xxh3_128.zig", format="plain") | trim_end }}
 ```
 
 ## Pool fixed-size records

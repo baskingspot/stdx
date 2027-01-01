@@ -1,13 +1,14 @@
 //! The hash module's benchmarks: RapidHash against Wyhash, the incumbent,
-//! on small keys (4/8/16 bytes, the author's own workload shape) and a
-//! 16 KiB buffer, and CRC-32C over a 64 KiB buffer, where the number that
-//! matters is bytes per second.
+//! and XXH3-128 on small keys (4/8/16 bytes, the author's own workload
+//! shape) and a 16 KiB buffer, and CRC-32C over a 64 KiB buffer, where the
+//! number that matters is bytes per second.
 
 const std = @import("std");
 
 const stdx = @import("stdx");
 const crc32c = stdx.hash.crc32c;
 const RapidHash = stdx.hash.RapidHash;
+const xxhash3_128 = stdx.hash.XxHash3_128;
 const testingx = @import("testingx");
 
 // The small-key workload cycles 4/8/16-byte slices of a fixed 4096-key
@@ -101,5 +102,25 @@ pub fn benchmarkWyhashLarge(b: *testingx.B) !void {
     defer b.keepAlive(sink);
     while (try b.loop()) {
         sink +%= std.hash.Wyhash.hash(0, b.blackBox(&hash_large));
+    }
+}
+
+pub fn benchmarkXxh3Small(b: *testingx.B) !void {
+    var sink: u128 = 0;
+    defer b.keepAlive(sink);
+    var i: usize = 0;
+    while (try b.loop()) {
+        const key: []const u8 = b.blackBox(&hash_keys[i & (hash_keys.len - 1)]);
+        sink +%= xxhash3_128.hash(0, key[0..hash_key_lens[i % hash_key_lens.len]]);
+        i += 1;
+    }
+}
+
+pub fn benchmarkXxh3Large(b: *testingx.B) !void {
+    b.setBytes(hash_large_len);
+    var sink: u128 = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        sink +%= xxhash3_128.hash(0, b.blackBox(&hash_large));
     }
 }

@@ -45,6 +45,7 @@ pub const enums_classify = @import("enums_classify.zig");
 pub const expand_scan = @import("expand_scan.zig");
 pub const hash_crc32c = @import("hash_crc32c.zig");
 pub const hash_keyed_map = @import("hash_keyed_map.zig");
+pub const hash_xxh3_128 = @import("hash_xxh3_128.zig");
 pub const heap_bump_values = @import("heap_bump_values.zig");
 pub const heap_slab_records = @import("heap_slab_records.zig");
 pub const intern_pool = @import("intern_pool.zig");
