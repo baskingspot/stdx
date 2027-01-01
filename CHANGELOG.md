@@ -17,7 +17,9 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
-- `hash.XxHash3_128`: long inputs on AArch64 use a 6:2 NEON/scalar stripe scheduler and vector seeded secret setup. On Apple Silicon the vector scramble is tuned and secrets stay within one 16 KiB page. Other targets and backends keep the scalar path.
+- `hash.XxHash3_128`: LLVM builds use NEON on AArch64 and AVX2 or AVX-512F on x86-64 for inputs above 240 bytes. Other targets retain the scalar path.
+  - The six NEON lanes and two scalar lanes improved throughput by 1.7x on Neoverse V3 and 2x on M1 Max for 1 MiB inputs.
+  - The x86-64 paths improved throughput by 3x to 7x on c8i and c8a for 4 KiB to 64 KiB inputs.
 
 ## [0.12.0] - 2026-12-28
 

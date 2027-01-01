@@ -1,7 +1,8 @@
 // XXH3-128 ported from Cyan4973/xxHash xxhash.h (repository root), tag v0.8.4.
 // The algorithm and constants are transcribed verbatim; the structure is
-// adapted to Zig (readInt reads, u128 multiply, AArch64 LLVM 6:2 vector long
-// path, scalar fallback elsewhere).
+// adapted to Zig (readInt reads, u128 multiply, AArch64 LLVM 6:2
+// NEON long path, x86 LLVM AVX2 and AVX-512F long paths, scalar fallback
+// elsewhere).
 //
 // xxHash - Extremely Fast Hash algorithm
 // Header File
@@ -75,10 +76,7 @@ const midsize_max = 240;
 const midsize_start_offset = 3;
 const midsize_last_offset = 17;
 
-// Compile-time target choice: the AArch64 vector long path uses LLVM inline
-// asm barriers, so it runs only on LLVM AArch64 with NEON. Every other
-// target and backend uses the scalar accumulator and scalar secret
-// derivation. No runtime dispatch.
+// LLVM selects the vector paths at compile time. Other backends use scalar code.
 const use_aarch64_vector = builtin.cpu.arch == .aarch64 and
     std.Target.aarch64.featureSetHas(builtin.cpu.features, .neon) and
     builtin.zig_backend == .stage2_llvm;
@@ -411,11 +409,12 @@ fn deriveSecretScalar(out: *[secret_size]u8, seed: u64) void {
 /// Upstream's `XXH3_initCustomSecret`: add the seed to the low word of each
 /// 16-byte secret pair and subtract it from the high word.
 fn deriveSecret(out: *[secret_size]u8, seed: u64) void {
+    // The comptime evaluator cannot run the inline-asm barriers.
+    if (@inComptime()) {
+        deriveSecretScalar(out, seed);
+        return;
+    }
     if (use_aarch64_vector) {
-        if (@inComptime()) {
-            deriveSecretScalar(out, seed);
-            return;
-        }
         const target: [*]u8 = out;
         const offsets: Vec2u64 = .{ seed, 0 -% seed };
         var source: [*]const u8 = &default_secret;
@@ -432,7 +431,50 @@ fn deriveSecret(out: *[secret_size]u8, seed: u64) void {
         }
         return;
     }
+    if (use_x86_avx512) {
+        deriveSecretVec8(out, seed);
+        return;
+    }
+    if (use_x86_avx2) {
+        deriveSecretVec4(out, seed);
+        return;
+    }
     deriveSecretScalar(out, seed);
+}
+
+fn deriveSecretVec4(out: *[secret_size]u8, seed: u64) void {
+    const target: [*]u8 = out;
+    const offsets: Vec4u64 = .{ seed, 0 -% seed, seed, 0 -% seed };
+    var source: [*]const u8 = &default_secret;
+    // Keep the default secret load-only: inlined constant folding otherwise
+    // turns 192 bytes into a prologue of mov/movk immediates.
+    asm volatile (""
+        : [source] "+r" (source),
+    );
+    var offset: usize = 0;
+    while (offset < secret_size) : (offset += 32) {
+        const pair = loadVec4(source + offset) +% offsets;
+        storeVec4(target + offset, pair);
+    }
+}
+
+fn deriveSecretVec8(out: *[secret_size]u8, seed: u64) void {
+    const target: [*]u8 = out;
+    const offsets: Vec8u64 = .{
+        seed, 0 -% seed, seed, 0 -% seed,
+        seed, 0 -% seed, seed, 0 -% seed,
+    };
+    var source: [*]const u8 = &default_secret;
+    // Keep the default secret load-only: inlined constant folding otherwise
+    // turns 192 bytes into a prologue of mov/movk immediates.
+    asm volatile (""
+        : [source] "+r" (source),
+    );
+    var offset: usize = 0;
+    while (offset < secret_size) : (offset += 64) {
+        const pair = loadVec8(source + offset) +% offsets;
+        storeVec8(target + offset, pair);
+    }
 }
 
 /// One 64-byte stripe into the eight accumulators. The lane's paired
@@ -462,10 +504,21 @@ fn accumulateStripes(
     }
 }
 
+const use_x86_avx512 = builtin.cpu.arch == .x86_64 and
+    std.Target.x86.featureSetHas(builtin.cpu.features, .avx512f) and
+    builtin.zig_backend == .stage2_llvm;
+
+const use_x86_avx2 = builtin.cpu.arch == .x86_64 and
+    std.Target.x86.featureSetHas(builtin.cpu.features, .avx2) and
+    builtin.zig_backend == .stage2_llvm and
+    !use_x86_avx512;
+
 const Vec2u64 = @Vector(2, u64);
 const Vec2u32 = @Vector(2, u32);
 const Vec4u64 = @Vector(4, u64);
 const Vec4u32 = @Vector(4, u32);
+const Vec8u64 = @Vector(8, u64);
+const Vec8u32 = @Vector(8, u32);
 
 inline fn loadVec2(p: [*]const u8) Vec2u64 {
     return .{ read64(p, 0), read64(p, 8) };
@@ -656,6 +709,249 @@ fn hashLongSecretVector(input: []const u8, secret: *const [secret_size]u8) Hash1
     };
 }
 
+inline fn loadVec4(p: [*]const u8) Vec4u64 {
+    return @as(*align(1) const Vec4u64, @ptrCast(p)).*;
+}
+
+inline fn storeVec4(p: [*]u8, value: Vec4u64) void {
+    @as(*align(1) Vec4u64, @ptrCast(p)).* = value;
+}
+
+inline fn swapPairs4(v: Vec4u64) Vec4u64 {
+    return @shuffle(u64, v, undefined, [4]i32{ 1, 0, 3, 2 });
+}
+
+inline fn mul32Vec4(a: Vec4u64, b: Vec4u64) Vec4u64 {
+    const a_low: Vec4u32 = @truncate(a);
+    const b_low: Vec4u32 = @truncate(b);
+    return @as(Vec4u64, a_low) * @as(Vec4u64, b_low);
+}
+
+inline fn multiplyFoldVec4(data_key: Vec4u64) Vec4u64 {
+    const high = data_key >> @as(@Vector(4, u6), @splat(32));
+    return mul32Vec4(data_key, high);
+}
+
+inline fn scrambleVec4(acc: Vec4u64, key: Vec4u64) Vec4u64 {
+    const shifted = acc >> @as(@Vector(4, u6), @splat(47));
+    const mixed = (acc ^ shifted) ^ key;
+    const prime: Vec4u64 = @splat(prime32_1);
+    const high = mixed >> @as(@Vector(4, u6), @splat(32));
+    const low_product = mul32Vec4(mixed, prime);
+    const high_product = mul32Vec4(high, prime) << @as(@Vector(4, u6), @splat(32));
+    return low_product +% high_product;
+}
+
+const Vec4Acc = struct {
+    low_lanes: Vec4u64,
+    high_lanes: Vec4u64,
+
+    inline fn stripe(acc: *Vec4Acc, input: [*]const u8, secret: [*]const u8) void {
+        const data_low = loadVec4(input);
+        const key_low = loadVec4(secret);
+        const data_high = loadVec4(input + 32);
+        const key_high = loadVec4(secret + 32);
+        acc.low_lanes +%= swapPairs4(data_low) +% multiplyFoldVec4(data_low ^ key_low);
+        acc.high_lanes +%= swapPairs4(data_high) +% multiplyFoldVec4(data_high ^ key_high);
+    }
+
+    inline fn scramble(acc: *Vec4Acc, secret: [*]const u8) void {
+        acc.low_lanes = scrambleVec4(acc.low_lanes, loadVec4(secret));
+        acc.high_lanes = scrambleVec4(acc.high_lanes, loadVec4(secret + 32));
+    }
+};
+
+/// Lengths above 240, vectorized on x86 with AVX2: four lanes per vector,
+/// both pairs in registers across the 1024-byte block.
+fn hashLongSecretVectorAvx2(input: []const u8, secret: *const [secret_size]u8) Hash128 {
+    const len = input.len;
+    const base = input.ptr;
+    const secret_ptr: [*]const u8 = secret;
+
+    const stripes_per_block = (secret_size - stripe_len) / secret_consume_rate;
+    const block_len = stripe_len * stripes_per_block;
+    const block_count = (len - 1) / block_len;
+
+    var acc: Vec4Acc = .{
+        .low_lanes = .{ init_acc[0], init_acc[1], init_acc[2], init_acc[3] },
+        .high_lanes = .{ init_acc[4], init_acc[5], init_acc[6], init_acc[7] },
+    };
+
+    for (0..block_count) |block| {
+        const block_input = base + (block * block_len);
+        var stripe: usize = 0;
+        while (stripe < stripes_per_block) : (stripe += 4) {
+            inline for (0..4) |offset| {
+                const index = stripe + offset;
+                acc.stripe(
+                    block_input + (index * stripe_len),
+                    secret_ptr + (index * secret_consume_rate),
+                );
+            }
+        }
+        acc.scramble(secret_ptr + (secret_size - stripe_len));
+    }
+
+    const stripe_count = ((len - 1) - (block_len * block_count)) / stripe_len;
+    const tail_input = base + (block_count * block_len);
+    for (0..stripe_count) |index| {
+        acc.stripe(
+            tail_input + (index * stripe_len),
+            secret_ptr + (index * secret_consume_rate),
+        );
+    }
+    acc.stripe(
+        base + (len - stripe_len),
+        secret_ptr + (secret_size - stripe_len - secret_lastacc_start),
+    );
+
+    var lanes: [acc_count]u64 = .{
+        acc.low_lanes[0],  acc.low_lanes[1],  acc.low_lanes[2],  acc.low_lanes[3],
+        acc.high_lanes[0], acc.high_lanes[1], acc.high_lanes[2], acc.high_lanes[3],
+    };
+    var lanes_ptr: *const [acc_count]u64 = &lanes;
+    var secret_local: [*]const u8 = secret_ptr;
+    // Keep the merge scalar: unaligned secret reads and extracted vector lanes
+    // otherwise let LLVM SLP-vectorize the multiply chain.
+    asm volatile (""
+        : [lanes] "+r" (lanes_ptr),
+          [secret] "+r" (secret_local),
+    );
+    const len_u64: u64 = @intCast(len);
+    return .{
+        .low = mergeAccs(
+            lanes_ptr,
+            secret_local + secret_mergeaccs_start,
+            len_u64 *% prime64_1,
+        ),
+        .high = mergeAccs(
+            lanes_ptr,
+            secret_local + (secret_size - stripe_len - secret_mergeaccs_start),
+            ~(len_u64 *% prime64_2),
+        ),
+    };
+}
+
+inline fn loadVec8(p: [*]const u8) Vec8u64 {
+    return @as(*align(1) const Vec8u64, @ptrCast(p)).*;
+}
+
+inline fn storeVec8(p: [*]u8, value: Vec8u64) void {
+    @as(*align(1) Vec8u64, @ptrCast(p)).* = value;
+}
+
+inline fn swapPairs8(v: Vec8u64) Vec8u64 {
+    return @shuffle(u64, v, undefined, [8]i32{ 1, 0, 3, 2, 5, 4, 7, 6 });
+}
+
+inline fn mul32Vec8(a: Vec8u64, b: Vec8u64) Vec8u64 {
+    const a_low: Vec8u32 = @truncate(a);
+    const b_low: Vec8u32 = @truncate(b);
+    return @as(Vec8u64, a_low) * @as(Vec8u64, b_low);
+}
+
+inline fn multiplyFoldVec8(data_key: Vec8u64) Vec8u64 {
+    const high = data_key >> @as(@Vector(8, u6), @splat(32));
+    return mul32Vec8(data_key, high);
+}
+
+inline fn scrambleVec8(acc: Vec8u64, key: Vec8u64) Vec8u64 {
+    const shifted = acc >> @as(@Vector(8, u6), @splat(47));
+    const mixed = (acc ^ shifted) ^ key;
+    const prime: Vec8u64 = @splat(prime32_1);
+    const high = mixed >> @as(@Vector(8, u6), @splat(32));
+    const low_product = mul32Vec8(mixed, prime);
+    const high_product = mul32Vec8(high, prime) << @as(@Vector(8, u6), @splat(32));
+    return low_product +% high_product;
+}
+
+const Vec8Acc = struct {
+    lanes: Vec8u64,
+
+    inline fn stripe(acc: *Vec8Acc, input: [*]const u8, secret: [*]const u8) void {
+        const data = loadVec8(input);
+        const key = loadVec8(secret);
+        acc.lanes +%= swapPairs8(data) +% multiplyFoldVec8(data ^ key);
+    }
+
+    inline fn scramble(acc: *Vec8Acc, secret: [*]const u8) void {
+        acc.lanes = scrambleVec8(acc.lanes, loadVec8(secret));
+    }
+};
+
+/// Lengths above 240, vectorized on x86 with AVX-512F: all eight lanes in
+/// one vector register across the 1024-byte block.
+fn hashLongSecretVectorAvx512(input: []const u8, secret: *const [secret_size]u8) Hash128 {
+    const len = input.len;
+    const base = input.ptr;
+    const secret_ptr: [*]const u8 = secret;
+
+    const stripes_per_block = (secret_size - stripe_len) / secret_consume_rate;
+    const block_len = stripe_len * stripes_per_block;
+    const block_count = (len - 1) / block_len;
+
+    var acc: Vec8Acc = .{
+        .lanes = .{
+            init_acc[0], init_acc[1], init_acc[2], init_acc[3],
+            init_acc[4], init_acc[5], init_acc[6], init_acc[7],
+        },
+    };
+
+    for (0..block_count) |block| {
+        const block_input = base + (block * block_len);
+        var stripe: usize = 0;
+        while (stripe < stripes_per_block) : (stripe += 4) {
+            inline for (0..4) |offset| {
+                const index = stripe + offset;
+                acc.stripe(
+                    block_input + (index * stripe_len),
+                    secret_ptr + (index * secret_consume_rate),
+                );
+            }
+        }
+        acc.scramble(secret_ptr + (secret_size - stripe_len));
+    }
+
+    const stripe_count = ((len - 1) - (block_len * block_count)) / stripe_len;
+    const tail_input = base + (block_count * block_len);
+    for (0..stripe_count) |index| {
+        acc.stripe(
+            tail_input + (index * stripe_len),
+            secret_ptr + (index * secret_consume_rate),
+        );
+    }
+    acc.stripe(
+        base + (len - stripe_len),
+        secret_ptr + (secret_size - stripe_len - secret_lastacc_start),
+    );
+
+    var lanes: [acc_count]u64 = .{
+        acc.lanes[0], acc.lanes[1], acc.lanes[2], acc.lanes[3],
+        acc.lanes[4], acc.lanes[5], acc.lanes[6], acc.lanes[7],
+    };
+    var lanes_ptr: *const [acc_count]u64 = &lanes;
+    var secret_local: [*]const u8 = secret_ptr;
+    // Keep the merge scalar: unaligned secret reads and extracted vector lanes
+    // otherwise let LLVM SLP-vectorize the multiply chain.
+    asm volatile (""
+        : [lanes] "+r" (lanes_ptr),
+          [secret] "+r" (secret_local),
+    );
+    const len_u64: u64 = @intCast(len);
+    return .{
+        .low = mergeAccs(
+            lanes_ptr,
+            secret_local + secret_mergeaccs_start,
+            len_u64 *% prime64_1,
+        ),
+        .high = mergeAccs(
+            lanes_ptr,
+            secret_local + (secret_size - stripe_len - secret_mergeaccs_start),
+            ~(len_u64 *% prime64_2),
+        ),
+    };
+}
+
 /// Mix the accumulators down after each full block: shift each lane, XOR
 /// the private secret, and multiply by the 32-bit prime.
 fn scramble(acc: *[acc_count]u64, secret: [*]const u8) void {
@@ -683,6 +979,8 @@ fn hashLongSecret(input: []const u8, secret: *const [secret_size]u8) Hash128 {
     // The comptime evaluator cannot run the inline-asm barriers.
     if (@inComptime()) return hashLongSecretScalar(input, secret);
     if (use_aarch64_vector) return hashLongSecretVector(input, secret);
+    if (use_x86_avx512) return hashLongSecretVectorAvx512(input, secret);
+    if (use_x86_avx2) return hashLongSecretVectorAvx2(input, secret);
     return hashLongSecretScalar(input, secret);
 }
 
