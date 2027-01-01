@@ -263,7 +263,7 @@ const Driver = struct {
         root: [:0]const u8,
         options: fswatch.Options,
     ) !Driver {
-        var watcher = try fswatch.Watcher.init(gpa, io, root, options);
+        var watcher: fswatch.Watcher = try .init(gpa, io, root, options);
         errdefer watcher.deinit();
         var model: Model = .init(gpa);
         errdefer model.deinit();
@@ -293,7 +293,7 @@ const Driver = struct {
     fn rearm(self: *Driver) !void {
         self.watcher.deinit();
         self.state = .unarmed;
-        self.watcher = try fswatch.Watcher.init(self.gpa, self.io, self.root, self.options);
+        self.watcher = try .init(self.gpa, self.io, self.root, self.options);
         self.state = .live;
     }
 
@@ -819,7 +819,7 @@ test "linux max_dirs budget rejects an oversized tree" {
         fswatch.Watcher.init(gpa, io, fx.root_abs, options),
     );
     options.max_dirs = 3;
-    var watcher = try fswatch.Watcher.init(gpa, io, fx.root_abs, options);
+    var watcher: fswatch.Watcher = try .init(gpa, io, fx.root_abs, options);
     watcher.deinit();
 }
 

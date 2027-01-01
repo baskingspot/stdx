@@ -6,6 +6,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const testing = std.testing;
 const builtin = @import("builtin");
 
 const core = @import("fswatch/core.zig");
@@ -133,6 +134,6 @@ fn identify(source: Source) ?Identity {
 }
 
 test {
-    std.testing.refAllDecls(@This());
+    testing.refAllDecls(@This());
     _ = @import("fswatch/integration_test.zig");
 }

@@ -21,35 +21,18 @@ const posix = std.posix;
 
 const core = @import("core.zig");
 
-const watch_mask: u32 = in_modify |
-    in_attrib |
-    in_close_write |
-    in_moved_from |
-    in_moved_to |
-    in_create |
-    in_delete |
-    in_delete_self |
-    in_move_self |
-    in_onlydir |
-    in_excl_unlink |
-    in_mask_add;
-
-const in_modify: u32 = 0x0000_0002;
-const in_attrib: u32 = 0x0000_0004;
-const in_close_write: u32 = 0x0000_0008;
-const in_moved_from: u32 = 0x0000_0040;
-const in_moved_to: u32 = 0x0000_0080;
-const in_create: u32 = 0x0000_0100;
-const in_delete: u32 = 0x0000_0200;
-const in_delete_self: u32 = 0x0000_0400;
-const in_move_self: u32 = 0x0000_0800;
-const in_unmount: u32 = 0x0000_2000;
-const in_q_overflow: u32 = 0x0000_4000;
-const in_ignored: u32 = 0x0000_8000;
-const in_onlydir: u32 = 0x0100_0000;
-const in_excl_unlink: u32 = 0x0400_0000;
-const in_mask_add: u32 = 0x2000_0000;
-const in_isdir: u32 = 0x4000_0000;
+const watch_mask: u32 = linux.IN.MODIFY |
+    linux.IN.ATTRIB |
+    linux.IN.CLOSE_WRITE |
+    linux.IN.MOVED_FROM |
+    linux.IN.MOVED_TO |
+    linux.IN.CREATE |
+    linux.IN.DELETE |
+    linux.IN.DELETE_SELF |
+    linux.IN.MOVE_SELF |
+    linux.IN.ONLYDIR |
+    linux.IN.EXCL_UNLINK |
+    linux.IN.MASK_ADD;
 
 const open_dir_flags: linux.O = .{
     .ACCMODE = .RDONLY,
@@ -188,9 +171,7 @@ pub const Backend = struct {
     }
 
     fn createInotify() InitError!posix.fd_t {
-        const flags: linux.O = .{ .NONBLOCK = true, .CLOEXEC = true };
-        const bits: u32 = @bitCast(flags);
-        const rc = linux.inotify_init1(bits);
+        const rc = linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC);
         return switch (linux.errno(rc)) {
             .SUCCESS => @intCast(rc),
             .MFILE => error.ProcessFdQuotaExceeded,
@@ -226,7 +207,7 @@ pub const Backend = struct {
             }
             const name_field = bytes[offset..][0..name_len];
             offset += name_len;
-            if ((mask & in_q_overflow) != 0) {
+            if ((mask & linux.IN.Q_OVERFLOW) != 0) {
                 self.queue.lose(.rebuild);
                 return .stop;
             }
@@ -258,27 +239,29 @@ pub const Backend = struct {
 
     fn handleSelfEvent(self: *Backend, wd: i32, mask: u32) EventResult {
         if (wd == self.root_wd) {
-            if ((mask & (in_delete_self | in_move_self | in_ignored | in_unmount)) != 0) {
+            const lost = linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.IGNORED |
+                linux.IN.UNMOUNT;
+            if (mask & lost != 0) {
                 self.queue.lose(.root_changed);
                 return .stop;
             }
-            if ((mask & (in_attrib | in_modify)) != 0) self.queue.lose(.rescan);
+            if ((mask & (linux.IN.ATTRIB | linux.IN.MODIFY)) != 0) self.queue.lose(.rescan);
             return .ok;
         }
         const entry = self.watches.get(wd) orelse {
             self.queue.lose(.rebuild);
             return .stop;
         };
-        if ((mask & in_ignored) != 0) return self.handleIgnored(wd, entry.path);
-        if ((mask & (in_unmount | in_move_self | in_q_overflow)) != 0) {
+        if ((mask & linux.IN.IGNORED) != 0) return self.handleIgnored(wd, entry.path);
+        if ((mask & (linux.IN.UNMOUNT | linux.IN.MOVE_SELF | linux.IN.Q_OVERFLOW)) != 0) {
             self.queue.lose(.rebuild);
             return .stop;
         }
-        if ((mask & in_delete_self) != 0) {
+        if ((mask & linux.IN.DELETE_SELF) != 0) {
             self.queue.push(.{ .subtree = entry.path });
             return .ok;
         }
-        if ((mask & (in_attrib | in_modify)) != 0) {
+        if ((mask & (linux.IN.ATTRIB | linux.IN.MODIFY)) != 0) {
             self.queue.push(.{ .path = entry.path });
         }
         return .ok;
@@ -305,11 +288,11 @@ pub const Backend = struct {
     }
 
     fn handleNamedEvent(self: *Backend, wd: i32, mask: u32, name: []const u8) EventResult {
-        const lost_mask = in_ignored |
-            in_q_overflow |
-            in_unmount |
-            in_delete_self |
-            in_move_self;
+        const lost_mask = linux.IN.IGNORED |
+            linux.IN.Q_OVERFLOW |
+            linux.IN.UNMOUNT |
+            linux.IN.DELETE_SELF |
+            linux.IN.MOVE_SELF;
         if ((mask & lost_mask) != 0) {
             self.queue.lose(.rebuild);
             return .stop;
@@ -324,11 +307,11 @@ pub const Backend = struct {
             self.queue.lose(.rebuild);
             return .stop;
         };
-        if ((mask & in_isdir) == 0) {
+        if ((mask & linux.IN.ISDIR) == 0) {
             self.queue.push(.{ .path = target });
             return .ok;
         }
-        if ((mask & (in_create | in_moved_to)) != 0) {
+        if ((mask & (linux.IN.CREATE | linux.IN.MOVED_TO)) != 0) {
             _ = self.adoptPath(target) catch {
                 self.queue.lose(.rebuild);
                 return .stop;
@@ -336,11 +319,11 @@ pub const Backend = struct {
             self.queue.push(.{ .subtree = target });
             return .ok;
         }
-        if ((mask & in_moved_from) != 0) {
+        if ((mask & linux.IN.MOVED_FROM) != 0) {
             self.queue.lose(.rebuild);
             return .stop;
         }
-        if ((mask & in_delete) != 0) {
+        if ((mask & linux.IN.DELETE) != 0) {
             self.queue.push(.{ .subtree = target });
             return .ok;
         }
@@ -937,7 +920,7 @@ test "malformed and overflow records latch rebuild" {
 
     var overflow: [16]u8 = @splat(0);
     mem.writeInt(u32, overflow[0..4], @bitCast(@as(i32, -1)), .native);
-    mem.writeInt(u32, overflow[4..8], in_q_overflow, .native);
+    mem.writeInt(u32, overflow[4..8], linux.IN.Q_OVERFLOW, .native);
     mem.writeInt(u32, overflow[12..16], 0, .native);
     try testing.expect(backend.processBuffer(&overflow) == .stop);
     try testing.expect(backend.queue.take().? == .rebuild);
