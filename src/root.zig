@@ -65,9 +65,16 @@ pub const Uuid = @import("Uuid.zig");
 pub const wire = @import("wire.zig");
 
 // The platform-pruned modules: imported here, exported below.
+const fswatch_mod = @import("fswatch.zig");
 const log_mod = @import("log.zig");
 const pages_mod = @import("pages.zig");
 const slot_ring_mod = @import("slot_ring.zig");
+ 
+/// Recursive change hints on Linux and macOS.
+pub const fswatch = switch (builtin.os.tag) {
+    .linux, .macos => fswatch_mod,
+    else => void,
+};
 
 /// Linux-only by design; the comptime branch prunes the import on other
 /// platforms so the package builds on darwin.

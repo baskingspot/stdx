@@ -1,0 +1,133 @@
+//! Watch one directory tree for changes that warrant another look. Start
+//! the watcher before the first scan. The kernel can combine events, omit
+//! transient files or lose an entire batch. Reconcile against the filesystem.
+//! Use periodic scans for changes outside the native notification contract.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const core = @import("fswatch/core.zig");
+const Backend = switch (builtin.os.tag) {
+    .linux => @import("fswatch/linux.zig").Backend,
+    .macos => @import("fswatch/darwin.zig").Backend,
+    else => @compileError("fswatch requires Linux or macOS"),
+};
+
+pub const Options = core.Options;
+pub const Batch = core.Batch;
+pub const Change = core.Change;
+
+/// A single consumer owns the watcher. Calls must not overlap. The allocator
+/// and the native Io implementation must outlive the watcher.
+pub const Watcher = struct {
+    gpa: Allocator,
+    io: Io,
+    path: [:0]const u8,
+    root: Io.Dir,
+    identity: Identity,
+    backend: Backend,
+    detached: bool,
+
+    /// Copy the absolute path and open the root. A symlink at the root
+    /// resolves to its target. A different target invalidates the binding.
+    pub fn init(gpa: Allocator, io: Io, root: [:0]const u8, options: Options) !Watcher {
+        if (!std.fs.path.isAbsolute(root) or std.mem.findScalar(u8, root, 0) != null) return error.InvalidRoot;
+        const path = try gpa.dupeZ(u8, root);
+        errdefer gpa.free(path);
+        const dir = try Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
+        errdefer dir.close(io);
+        const identity = identify(.{ .handle = dir.handle }) orelse return error.RootUnavailable;
+        var backend = try Backend.init(gpa, io, dir, path, options);
+        errdefer backend.deinit();
+        if (!identity.matches(path)) return error.RootChanged;
+        return .{
+            .gpa = gpa,
+            .io = io,
+            .path = path,
+            .root = dir,
+            .identity = identity,
+            .backend = backend,
+            .detached = false,
+        };
+    }
+
+    /// Stop native delivery and release all borrowed batches.
+    pub fn deinit(self: *Watcher) void {
+        self.backend.deinit();
+        self.root.close(self.io);
+        self.gpa.free(self.path);
+        self.* = undefined;
+    }
+
+    /// Check the path against the open directory, even when the descriptor
+    /// stays quiet. Failure is terminal. Never treat a lost root as empty.
+    /// This check cannot prevent a subsequent replacement during a scan.
+    pub fn checkRoot(self: *Watcher) bool {
+        if (!self.detached and !self.identity.matches(self.path)) self.detached = true;
+        return !self.detached;
+    }
+
+    /// Borrow the descriptor for a readability poll. Do not read or close
+    /// it. Drain with `next` until null before each wait. Use a finite wait
+    /// to check root identity even if the kernel reports no events.
+    pub fn readinessFd(self: *Watcher) std.posix.fd_t {
+        return self.backend.readinessFd();
+    }
+
+    /// Return a batch without a wait for new events, or null if drained.
+    /// Directory registration and identity checks can perform filesystem I/O.
+    /// Finish each batch before the next call, which invalidates its slices.
+    /// After an error discard this watcher and establish coverage anew.
+    pub fn next(self: *Watcher) !?Batch {
+        if (!self.checkRoot()) return .root_changed;
+        const batch = try self.backend.next() orelse return null;
+        if (batch == .root_changed) self.detached = true;
+        return batch;
+    }
+};
+
+const Identity = struct {
+    device: u64,
+    inode: u64,
+    mount: ?u64,
+
+    fn matches(self: Identity, path: [:0]const u8) bool {
+        const current = identify(.{ .path = path }) orelse return false;
+        return std.meta.eql(self, current);
+    }
+};
+
+const Source = union(enum) { handle: std.posix.fd_t, path: [:0]const u8 };
+
+// Io.File.Stat exposes the inode without the device. Equal inode numbers
+// on different filesystems are common, especially at mount points.
+fn identify(source: Source) ?Identity {
+    if (builtin.os.tag == .linux) {
+        const linux = std.os.linux;
+        var info: linux.Statx = undefined;
+        const request: linux.STATX = .{ .INO = true, .MNT_ID = true };
+        const rc = switch (source) {
+            .handle => |fd| linux.statx(fd, "", linux.AT.EMPTY_PATH, request, &info),
+            .path => |path| linux.statx(linux.AT.FDCWD, path.ptr, 0, request, &info),
+        };
+        if (linux.errno(rc) != .SUCCESS or !info.mask.INO) return null;
+        return .{
+            .device = (@as(u64, info.dev_major) << 32) | info.dev_minor,
+            .inode = info.ino,
+            .mount = if (info.mask.MNT_ID) info.mnt_id else null,
+        };
+    }
+    var info: std.c.Stat = undefined;
+    const rc = switch (source) {
+        .handle => |fd| std.c.fstat(fd, &info),
+        .path => |path| std.c.stat(path.ptr, &info),
+    };
+    if (rc != 0) return null;
+    return .{ .device = @as(u32, @bitCast(info.dev)), .inode = info.ino, .mount = null };
+}
+
+test {
+    std.testing.refAllDecls(@This());
+    _ = @import("fswatch/integration_test.zig");
+}
