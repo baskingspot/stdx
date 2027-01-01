@@ -1,0 +1,944 @@
+//! Linux inotify backend for the fswatch watcher.
+//!
+//! One inotify instance watches one root tree. Each directory has its own
+//! inode watch, wrapped with a root-relative path and identity table. Watches
+//! are installed before a directory is read so a scan that follows registration
+//! cannot miss changes made before the watch existed.
+//!
+//! The caller drains the nonblocking descriptor with `next`. A kernel queue
+//! overflow, malformed record, unknown watch descriptor, or ambiguous directory
+//! move latches `.rebuild`. A normal directory create or move-in installs the
+//! whole subtree before it returns a `.subtree` hint. File changes are `.path`
+//! hints.
+
+const std = @import("std");
+const assert = std.debug.assert;
+const Io = std.Io;
+const mem = std.mem;
+const Allocator = std.mem.Allocator;
+const linux = std.os.linux;
+const posix = std.posix;
+
+const core = @import("core.zig");
+
+const watch_mask: u32 = in_modify |
+    in_attrib |
+    in_close_write |
+    in_moved_from |
+    in_moved_to |
+    in_create |
+    in_delete |
+    in_delete_self |
+    in_move_self |
+    in_onlydir |
+    in_excl_unlink |
+    in_mask_add;
+
+const in_modify: u32 = 0x0000_0002;
+const in_attrib: u32 = 0x0000_0004;
+const in_close_write: u32 = 0x0000_0008;
+const in_moved_from: u32 = 0x0000_0040;
+const in_moved_to: u32 = 0x0000_0080;
+const in_create: u32 = 0x0000_0100;
+const in_delete: u32 = 0x0000_0200;
+const in_delete_self: u32 = 0x0000_0400;
+const in_move_self: u32 = 0x0000_0800;
+const in_unmount: u32 = 0x0000_2000;
+const in_q_overflow: u32 = 0x0000_4000;
+const in_ignored: u32 = 0x0000_8000;
+const in_onlydir: u32 = 0x0100_0000;
+const in_excl_unlink: u32 = 0x0400_0000;
+const in_mask_add: u32 = 0x2000_0000;
+const in_isdir: u32 = 0x4000_0000;
+
+const open_dir_flags: linux.O = .{
+    .ACCMODE = .RDONLY,
+    .DIRECTORY = true,
+    .NOFOLLOW = true,
+    .CLOEXEC = true,
+};
+
+const read_buffer_size: u32 = 64 * 1024;
+const max_reads_per_next: u32 = 4;
+const dir_buffer_size: u32 = 32 * 1024;
+
+/// Errors from starting or extending native coverage. The runtime maps any
+/// failure during incremental adoption to `.rebuild`; `init` returns the
+/// error to the caller.
+pub const InitError = error{
+    OutOfMemory,
+    /// The watch table would exceed `Options.max_dirs`.
+    DirectoryBudgetExceeded,
+    /// The kernel refused another inotify watch with `ENOSPC`.
+    WatchLimitExceeded,
+    AccessDenied,
+    PermissionDenied,
+    FileNotFound,
+    NotDir,
+    SymLinkLoop,
+    ProcessFdQuotaExceeded,
+    SystemFdQuotaExceeded,
+    SystemResources,
+    NameTooLong,
+    /// A syscall returned an errno the backend does not classify.
+    WatchFailed,
+};
+
+pub const NextError = error{ReadFailed};
+
+const InstallError = InitError;
+
+const WatchEntry = struct {
+    path: []const u8,
+    inode: u64,
+    device: u64,
+};
+
+const Identity = struct {
+    inode: u64,
+    device: u64,
+};
+
+const Pending = std.ArrayList([]u8);
+
+const AdoptOutcome = enum { installed, vanished };
+const EventResult = enum { ok, stop };
+
+pub const Backend = struct {
+    gpa: Allocator,
+    root_fd: posix.fd_t,
+    inotify_fd: posix.fd_t,
+    root_wd: i32,
+    max_dirs: u32,
+    queue: core.Queue,
+    watches: std.AutoHashMapUnmanaged(i32, WatchEntry),
+    paths: std.StringHashMapUnmanaged(i32),
+    buffer: []align(@alignOf(linux.inotify_event)) u8,
+
+    pub fn init(
+        gpa: Allocator,
+        io: Io,
+        root: Io.Dir,
+        path: [:0]const u8,
+        options: core.Options,
+    ) InitError!Backend {
+        _ = io;
+        _ = path;
+        const inotify_fd = try createInotify();
+        errdefer closeFd(inotify_fd);
+        const buffer = try gpa.alignedAlloc(
+            u8,
+            .of(linux.inotify_event),
+            @intCast(read_buffer_size),
+        );
+        errdefer gpa.free(buffer);
+        var queue: core.Queue = try .init(gpa, options);
+        errdefer queue.deinit();
+        var self: Backend = .{
+            .gpa = gpa,
+            .root_fd = root.handle,
+            .inotify_fd = inotify_fd,
+            .root_wd = -1,
+            .max_dirs = options.max_dirs,
+            .queue = queue,
+            .watches = .empty,
+            .paths = .empty,
+            .buffer = buffer,
+        };
+        self.installOpenTree(root.handle, "") catch |err| {
+            self.freeWatches();
+            return err;
+        };
+        return self;
+    }
+
+    pub fn deinit(self: *Backend) void {
+        closeFd(self.inotify_fd);
+        self.gpa.free(self.buffer);
+        self.queue.deinit();
+        self.freeWatches();
+        self.* = undefined;
+    }
+
+    pub fn readinessFd(self: *Backend) posix.fd_t {
+        return self.inotify_fd;
+    }
+
+    pub fn next(self: *Backend) NextError!?core.Batch {
+        if (self.queue.pending()) return self.queue.take();
+        var reads: u32 = 0;
+        while (reads < max_reads_per_next) : (reads += 1) {
+            const rc = linux.read(self.inotify_fd, self.buffer.ptr, self.buffer.len);
+            switch (linux.errno(rc)) {
+                .SUCCESS => {},
+                .INTR => continue,
+                .AGAIN => return self.queue.take(),
+                else => return error.ReadFailed,
+            }
+            const bytes_read: usize = rc;
+            if (bytes_read == 0) return self.queue.take();
+            if (bytes_read > self.buffer.len) return error.ReadFailed;
+            if (self.processBuffer(self.buffer[0..bytes_read]) == .stop) return self.queue.take();
+            if (self.queue.pending()) return self.queue.take();
+        }
+        // Continuous internal-only churn must not trap the caller. Native coverage
+        // is intact, so a rescan is the bounded progress signal.
+        self.queue.lose(.rescan);
+        return self.queue.take();
+    }
+
+    fn createInotify() InitError!posix.fd_t {
+        const flags: linux.O = .{ .NONBLOCK = true, .CLOEXEC = true };
+        const bits: u32 = @bitCast(flags);
+        const rc = linux.inotify_init1(bits);
+        return switch (linux.errno(rc)) {
+            .SUCCESS => @intCast(rc),
+            .MFILE => error.ProcessFdQuotaExceeded,
+            .NFILE => error.SystemFdQuotaExceeded,
+            .NOMEM => error.SystemResources,
+            .PERM => error.PermissionDenied,
+            .ACCES => error.AccessDenied,
+            else => error.WatchFailed,
+        };
+    }
+
+    fn processBuffer(self: *Backend, bytes: []const u8) EventResult {
+        const header_bytes = @sizeOf(linux.inotify_event);
+        var offset: usize = 0;
+        while (offset < bytes.len) {
+            if (bytes.len - offset < header_bytes) {
+                self.queue.lose(.rebuild);
+                return .stop;
+            }
+            const header = bytes[offset..][0..header_bytes];
+            const wd: i32 = @bitCast(mem.readInt(u32, header[0..4], .native));
+            const mask = mem.readInt(u32, header[4..8], .native);
+            const name_len_u32 = mem.readInt(u32, header[12..16], .native);
+            const name_len: usize = name_len_u32;
+            offset += header_bytes;
+            if (name_len > bytes.len - offset) {
+                self.queue.lose(.rebuild);
+                return .stop;
+            }
+            if (name_len % 4 != 0) {
+                self.queue.lose(.rebuild);
+                return .stop;
+            }
+            const name_field = bytes[offset..][0..name_len];
+            offset += name_len;
+            if ((mask & in_q_overflow) != 0) {
+                self.queue.lose(.rebuild);
+                return .stop;
+            }
+            if (wd < 0) {
+                self.queue.lose(.rebuild);
+                return .stop;
+            }
+            if (name_len == 0) {
+                if (self.handleSelfEvent(wd, mask) == .stop) return .stop;
+            } else {
+                const name = parseName(name_field) orelse {
+                    self.queue.lose(.rebuild);
+                    return .stop;
+                };
+                if (self.handleNamedEvent(wd, mask, name) == .stop) return .stop;
+            }
+        }
+        return .ok;
+    }
+
+    fn parseName(field: []const u8) ?[]const u8 {
+        const nul_index = mem.findScalar(u8, field, 0) orelse return null;
+        if (nul_index == 0 or nul_index > posix.NAME_MAX) return null;
+        const name = field[0..nul_index];
+        if (mem.findScalar(u8, name, '/') != null) return null;
+        if (mem.eql(u8, name, ".") or mem.eql(u8, name, "..")) return null;
+        return name;
+    }
+
+    fn handleSelfEvent(self: *Backend, wd: i32, mask: u32) EventResult {
+        if (wd == self.root_wd) {
+            if ((mask & (in_delete_self | in_move_self | in_ignored | in_unmount)) != 0) {
+                self.queue.lose(.root_changed);
+                return .stop;
+            }
+            if ((mask & (in_attrib | in_modify)) != 0) self.queue.lose(.rescan);
+            return .ok;
+        }
+        const entry = self.watches.get(wd) orelse {
+            self.queue.lose(.rebuild);
+            return .stop;
+        };
+        if ((mask & in_ignored) != 0) return self.handleIgnored(wd, entry.path);
+        if ((mask & (in_unmount | in_move_self | in_q_overflow)) != 0) {
+            self.queue.lose(.rebuild);
+            return .stop;
+        }
+        if ((mask & in_delete_self) != 0) {
+            self.queue.push(.{ .subtree = entry.path });
+            return .ok;
+        }
+        if ((mask & (in_attrib | in_modify)) != 0) {
+            self.queue.push(.{ .path = entry.path });
+        }
+        return .ok;
+    }
+
+    fn handleIgnored(self: *Backend, wd: i32, path: []const u8) EventResult {
+        if (!self.pathIsMissing(path) or self.hasDescendant(path)) {
+            self.queue.lose(.rebuild);
+            return .stop;
+        }
+        self.removeWatch(wd);
+        return .ok;
+    }
+
+    fn hasDescendant(self: *const Backend, path: []const u8) bool {
+        if (path.len == 0) return true;
+        var iterator = self.watches.iterator();
+        while (iterator.next()) |entry| {
+            const candidate = entry.value_ptr.path;
+            if (candidate.len <= path.len + 1) continue;
+            if (mem.startsWith(u8, candidate, path) and candidate[path.len] == '/') return true;
+        }
+        return false;
+    }
+
+    fn handleNamedEvent(self: *Backend, wd: i32, mask: u32, name: []const u8) EventResult {
+        const lost_mask = in_ignored |
+            in_q_overflow |
+            in_unmount |
+            in_delete_self |
+            in_move_self;
+        if ((mask & lost_mask) != 0) {
+            self.queue.lose(.rebuild);
+            return .stop;
+        }
+        const entry = self.watches.get(wd) orelse {
+            self.queue.lose(.rebuild);
+            return .stop;
+        };
+        const parent_path = entry.path;
+        var path_buf: [posix.PATH_MAX]u8 = undefined;
+        const target = joinPath(&path_buf, parent_path, name) catch {
+            self.queue.lose(.rebuild);
+            return .stop;
+        };
+        if ((mask & in_isdir) == 0) {
+            self.queue.push(.{ .path = target });
+            return .ok;
+        }
+        if ((mask & (in_create | in_moved_to)) != 0) {
+            _ = self.adoptPath(target) catch {
+                self.queue.lose(.rebuild);
+                return .stop;
+            };
+            self.queue.push(.{ .subtree = target });
+            return .ok;
+        }
+        if ((mask & in_moved_from) != 0) {
+            self.queue.lose(.rebuild);
+            return .stop;
+        }
+        if ((mask & in_delete) != 0) {
+            self.queue.push(.{ .subtree = target });
+            return .ok;
+        }
+        self.queue.push(.{ .path = target });
+        return .ok;
+    }
+
+    fn adoptPath(self: *Backend, rel: []const u8) InstallError!AdoptOutcome {
+        const fd = self.openRelativeOwned(rel) catch |err| switch (err) {
+            error.FileNotFound, error.NotDir, error.SymLinkLoop => return .vanished,
+            else => return err,
+        };
+        defer closeFd(fd);
+        try self.installOpenTree(fd, rel);
+        return .installed;
+    }
+
+    fn installOpenTree(
+        self: *Backend,
+        start_fd: posix.fd_t,
+        start_rel: []const u8,
+    ) InstallError!void {
+        var pending: Pending = .empty;
+        defer {
+            for (pending.items) |item| self.gpa.free(item);
+            pending.deinit(self.gpa);
+        }
+        _ = try self.addWatchForFd(start_fd, start_rel);
+        try self.enumerateDir(start_fd, start_rel, &pending);
+        while (pending.pop()) |rel| {
+            defer self.gpa.free(rel);
+            const fd = self.openRelativeOwned(rel) catch |err| switch (err) {
+                error.FileNotFound, error.NotDir, error.SymLinkLoop => continue,
+                else => return err,
+            };
+            defer closeFd(fd);
+            _ = try self.addWatchForFd(fd, rel);
+            try self.enumerateDir(fd, rel, &pending);
+        }
+    }
+
+    fn addWatchForFd(self: *Backend, fd: posix.fd_t, rel: []const u8) InstallError!i32 {
+        assert(rel.len == 0 or rel[0] != '/');
+        const identity = try identityOfFd(fd);
+        if (self.paths.get(rel)) |existing_wd| {
+            const existing = self.watches.get(existing_wd) orelse return error.WatchFailed;
+            if (existing.inode == identity.inode and existing.device == identity.device) {
+                return existing_wd;
+            }
+            return error.WatchFailed;
+        }
+        if (self.watches.count() >= @as(usize, self.max_dirs)) {
+            return error.DirectoryBudgetExceeded;
+        }
+        const wd = try self.addWatchRaw(fd);
+        if (self.watches.contains(wd)) return error.WatchFailed;
+        const stored_path: []const u8 = if (rel.len == 0) "" else try self.gpa.dupe(u8, rel);
+        errdefer if (stored_path.len > 0) self.gpa.free(stored_path);
+        try self.watches.putNoClobber(self.gpa, wd, .{
+            .path = stored_path,
+            .inode = identity.inode,
+            .device = identity.device,
+        });
+        errdefer _ = self.watches.remove(wd);
+        try self.paths.putNoClobber(self.gpa, stored_path, wd);
+        if (rel.len == 0) self.root_wd = wd;
+        return wd;
+    }
+
+    fn addWatchRaw(self: *Backend, fd: posix.fd_t) InstallError!i32 {
+        var proc_buf: [32]u8 = undefined;
+        const written = mem.print(&proc_buf, "/proc/self/fd/{d}", .{fd}) catch {
+            return error.WatchFailed;
+        };
+        proc_buf[written.len] = 0;
+        const proc_path: [*:0]const u8 = @ptrCast(&proc_buf);
+        const rc = linux.inotify_add_watch(self.inotify_fd, proc_path, watch_mask);
+        return switch (linux.errno(rc)) {
+            .SUCCESS => @intCast(rc),
+            .NOSPC => error.WatchLimitExceeded,
+            .NOMEM => error.SystemResources,
+            .ACCES => error.AccessDenied,
+            .PERM => error.PermissionDenied,
+            .NOENT => error.FileNotFound,
+            .NOTDIR => error.NotDir,
+            .MFILE => error.ProcessFdQuotaExceeded,
+            .NFILE => error.SystemFdQuotaExceeded,
+            .NAMETOOLONG => error.NameTooLong,
+            else => error.WatchFailed,
+        };
+    }
+
+    fn identityOfFd(fd: posix.fd_t) InstallError!Identity {
+        var info: linux.Statx = undefined;
+        const request: linux.STATX = .{ .INO = true, .MODE = true };
+        while (true) {
+            const rc = linux.statx(fd, "", linux.AT.EMPTY_PATH, request, &info);
+            switch (linux.errno(rc)) {
+                .SUCCESS => break,
+                .INTR => continue,
+                else => return error.WatchFailed,
+            }
+        }
+        if (!info.mask.INO) return error.WatchFailed;
+        return .{
+            .inode = info.ino,
+            .device = (@as(u64, info.dev_major) << 32) | @as(u64, info.dev_minor),
+        };
+    }
+
+    fn openRelativeOwned(self: *const Backend, rel: []const u8) InstallError!posix.fd_t {
+        assert(rel.len > 0);
+        var current = self.root_fd;
+        var owned = false;
+        var components = mem.splitScalar(u8, rel, '/');
+        while (components.next()) |component| {
+            if (component.len == 0 or mem.eql(u8, component, ".") or mem.eql(u8, component, "..")) {
+                if (owned) closeFd(current);
+                return error.WatchFailed;
+            }
+            const next_fd = openComponent(current, component) catch |err| {
+                if (owned) closeFd(current);
+                return err;
+            };
+            if (owned) closeFd(current);
+            current = next_fd;
+            owned = true;
+        }
+        return current;
+    }
+
+    fn openComponent(parent: posix.fd_t, name: []const u8) InstallError!posix.fd_t {
+        if (name.len == 0 or name.len > posix.NAME_MAX) return error.NameTooLong;
+        var name_buf: [posix.NAME_MAX + 1]u8 = undefined;
+        @memcpy(name_buf[0..name.len], name);
+        name_buf[name.len] = 0;
+        const name_z: [*:0]const u8 = @ptrCast(&name_buf);
+        while (true) {
+            const rc = linux.openat(parent, name_z, open_dir_flags, 0);
+            switch (linux.errno(rc)) {
+                .SUCCESS => return @intCast(rc),
+                .INTR => continue,
+                .ACCES => return error.AccessDenied,
+                .PERM => return error.PermissionDenied,
+                .NOENT => return error.FileNotFound,
+                .NOTDIR => return error.NotDir,
+                .LOOP => return error.SymLinkLoop,
+                .MFILE => return error.ProcessFdQuotaExceeded,
+                .NFILE => return error.SystemFdQuotaExceeded,
+                .NOMEM => return error.SystemResources,
+                .NAMETOOLONG => return error.NameTooLong,
+                else => return error.WatchFailed,
+            }
+        }
+    }
+
+    fn enumerateDir(
+        self: *Backend,
+        fd: posix.fd_t,
+        rel: []const u8,
+        pending: *Pending,
+    ) InstallError!void {
+        const seek_rc = linux.lseek(fd, 0, linux.SEEK.SET);
+        if (linux.errno(seek_rc) != .SUCCESS) return error.WatchFailed;
+        var dir_buf: [dir_buffer_size]u8 align(@alignOf(linux.dirent64)) = undefined;
+        while (true) {
+            const rc = linux.getdents64(fd, dir_buf[0..].ptr, dir_buffer_size);
+            switch (linux.errno(rc)) {
+                .SUCCESS => {},
+                .INTR => continue,
+                .NOMEM => return error.SystemResources,
+                .NOTDIR => return error.NotDir,
+                else => return error.WatchFailed,
+            }
+            const count: usize = rc;
+            if (count == 0) break;
+            if (count > dir_buf.len) return error.WatchFailed;
+            var offset: usize = 0;
+            while (offset < count) {
+                offset = try self.parseDirent(fd, dir_buf[0..count], offset, rel, pending);
+            }
+        }
+    }
+
+    fn parseDirent(
+        self: *Backend,
+        fd: posix.fd_t,
+        bytes: []const u8,
+        offset: usize,
+        rel: []const u8,
+        pending: *Pending,
+    ) InstallError!usize {
+        const header_size = @offsetOf(linux.dirent64, "name");
+        if (bytes.len - offset < header_size) return error.WatchFailed;
+        const record = bytes[offset..];
+        const dent: *align(1) const linux.dirent64 = @ptrCast(record.ptr);
+        const record_len: usize = dent.reclen;
+        if (record_len <= header_size) return error.WatchFailed;
+        if (record_len > record.len) return error.WatchFailed;
+        const name_field = record[header_size..record_len];
+        const name = parseDirentName(name_field) orelse return error.WatchFailed;
+        if (mem.eql(u8, name, ".") or mem.eql(u8, name, "..")) return offset + record_len;
+        switch (dent.type) {
+            linux.DT.DIR => try self.enqueueChild(rel, name, pending),
+            linux.DT.UNKNOWN => {
+                const name_z: [*:0]const u8 = @ptrCast(name_field.ptr);
+                if (try isDirectoryNamed(fd, name_z)) try self.enqueueChild(rel, name, pending);
+            },
+            else => {},
+        }
+        return offset + record_len;
+    }
+
+    fn parseDirentName(field: []const u8) ?[]const u8 {
+        const nul_index = mem.findScalar(u8, field, 0) orelse return null;
+        if (nul_index == 0 or nul_index > posix.NAME_MAX) return null;
+        const name = field[0..nul_index];
+        if (mem.findScalar(u8, name, '/') != null) return null;
+        return name;
+    }
+
+    fn isDirectoryNamed(fd: posix.fd_t, name_z: [*:0]const u8) InstallError!bool {
+        var info: linux.Statx = undefined;
+        const request: linux.STATX = .{ .TYPE = true, .MODE = true };
+        while (true) {
+            const rc = linux.statx(
+                fd,
+                name_z,
+                linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT,
+                request,
+                &info,
+            );
+            switch (linux.errno(rc)) {
+                .SUCCESS => return linux.S.ISDIR(info.mode),
+                .INTR => continue,
+                .NOENT, .NOTDIR => return false,
+                else => return error.WatchFailed,
+            }
+        }
+    }
+
+    fn enqueueChild(
+        self: *Backend,
+        rel: []const u8,
+        name: []const u8,
+        pending: *Pending,
+    ) InstallError!void {
+        const used = self.watches.count() + pending.items.len;
+        if (used >= @as(usize, self.max_dirs)) return error.DirectoryBudgetExceeded;
+        var path_buf: [posix.PATH_MAX]u8 = undefined;
+        const child = try joinPath(&path_buf, rel, name);
+        const owned = try self.gpa.dupe(u8, child);
+        errdefer self.gpa.free(owned);
+        try pending.append(self.gpa, owned);
+    }
+
+    fn joinPath(buf: []u8, parent: []const u8, name: []const u8) error{NameTooLong}![]const u8 {
+        if (name.len == 0) return error.NameTooLong;
+        if (parent.len == 0) {
+            if (name.len > buf.len) return error.NameTooLong;
+            @memcpy(buf[0..name.len], name);
+            return buf[0..name.len];
+        }
+        const needed = parent.len + 1 + name.len;
+        if (needed > buf.len) return error.NameTooLong;
+        @memcpy(buf[0..parent.len], parent);
+        buf[parent.len] = '/';
+        @memcpy(buf[parent.len + 1 ..][0..name.len], name);
+        return buf[0..needed];
+    }
+
+    fn pathIsMissing(self: *const Backend, rel: []const u8) bool {
+        if (rel.len == 0) return false;
+        const fd = self.openRelativeOwned(rel) catch |err| switch (err) {
+            error.FileNotFound => return true,
+            else => return false,
+        };
+        closeFd(fd);
+        return false;
+    }
+
+    fn removeWatch(self: *Backend, wd: i32) void {
+        const removed = self.watches.fetchRemove(wd) orelse return;
+        _ = self.paths.remove(removed.value.path);
+        if (removed.value.path.len > 0) self.gpa.free(removed.value.path);
+    }
+
+    fn freeWatches(self: *Backend) void {
+        var iterator = self.watches.iterator();
+        while (iterator.next()) |entry| {
+            const path = entry.value_ptr.path;
+            if (path.len > 0) self.gpa.free(path);
+        }
+        self.watches.deinit(self.gpa);
+        self.paths.deinit(self.gpa);
+    }
+
+    fn closeFd(fd: posix.fd_t) void {
+        _ = linux.close(fd);
+    }
+};
+
+const testing = std.testing;
+
+fn testOptions(max_dirs: u32) core.Options {
+    return .{ .max_dirs = max_dirs, .max_changes = 64, .max_bytes = 4096 };
+}
+
+const Seen = struct {
+    paths: std.ArrayList([]u8) = .empty,
+    subtrees: std.ArrayList([]u8) = .empty,
+    rescan: bool = false,
+    rebuild: bool = false,
+    root_changed: bool = false,
+
+    fn deinit(self: *Seen) void {
+        for (self.paths.items) |path| testing.allocator.free(path);
+        for (self.subtrees.items) |subtree| testing.allocator.free(subtree);
+        self.paths.deinit(testing.allocator);
+        self.subtrees.deinit(testing.allocator);
+        self.* = undefined;
+    }
+
+    fn hasPath(self: *const Seen, expected: []const u8) bool {
+        for (self.paths.items) |path| {
+            if (mem.eql(u8, path, expected)) return true;
+        }
+        return false;
+    }
+
+    fn hasSubtree(self: *const Seen, expected: []const u8) bool {
+        for (self.subtrees.items) |subtree| {
+            if (mem.eql(u8, subtree, expected)) return true;
+        }
+        return false;
+    }
+
+    fn isEmpty(self: *const Seen) bool {
+        return !self.rescan and !self.rebuild and !self.root_changed and
+            self.paths.items.len == 0 and self.subtrees.items.len == 0;
+    }
+};
+
+fn drain(backend: *Backend, seen: *Seen) !void {
+    while (try backend.next()) |batch| {
+        switch (batch) {
+            .changes => |changes| for (changes) |change| switch (change) {
+                .path => |path| {
+                    const copy = try testing.allocator.dupe(u8, path);
+                    errdefer testing.allocator.free(copy);
+                    try seen.paths.append(testing.allocator, copy);
+                },
+                .subtree => |subtree| {
+                    const copy = try testing.allocator.dupe(u8, subtree);
+                    errdefer testing.allocator.free(copy);
+                    try seen.subtrees.append(testing.allocator, copy);
+                },
+            },
+            .rescan => seen.rescan = true,
+            .rebuild => {
+                seen.rebuild = true;
+                break;
+            },
+            .root_changed => {
+                seen.root_changed = true;
+                break;
+            },
+        }
+    }
+}
+
+fn expectDrained(backend: *Backend) !void {
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(backend, &seen);
+    try testing.expect(seen.isEmpty());
+}
+
+fn expectHasPath(backend: *Backend, expected: []const u8) !void {
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try testing.expect(!seen.root_changed);
+    try testing.expect(seen.hasPath(expected));
+}
+
+fn expectHasSubtree(backend: *Backend, expected: []const u8) !void {
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try testing.expect(!seen.root_changed);
+    try testing.expect(seen.hasSubtree(expected));
+}
+
+test "file hints, path rename, and readable poll fd" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/a", .data = "one" });
+    var poll_fds = [_]posix.pollfd{.{
+        .fd = backend.readinessFd(),
+        .events = posix.POLL.IN,
+        .revents = 0,
+    }};
+    try testing.expectEqual(@as(usize, 1), try posix.poll(&poll_fds, 0));
+    try expectHasPath(&backend, "a");
+    try testing.expectEqual(@as(usize, 0), try posix.poll(&poll_fds, 0));
+
+    try tmp.dir.rename("root/a", tmp.dir, "root/b", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.hasPath("a"));
+    try testing.expect(seen.hasPath("b"));
+
+    try tmp.dir.deleteFile(io, "root/b");
+    try expectHasPath(&backend, "b");
+}
+
+test "new directory installs its watch before the subtree hint" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.createDir(io, "root/sub", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/sub/before", .data = "x" });
+    try expectHasSubtree(&backend, "sub");
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/sub/after", .data = "y" });
+    try expectHasPath(&backend, "sub/after");
+
+    try tmp.dir.createDir(io, "root/deep", .default_dir);
+    try tmp.dir.createDir(io, "root/deep/child", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/deep/child/pre", .data = "z" });
+    try expectHasSubtree(&backend, "deep");
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/deep/child/post", .data = "w" });
+    try expectHasPath(&backend, "deep/child/post");
+}
+
+test "moved-in populated subtree is adopted before its hint" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "outside", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "outside/inside", .data = "x" });
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("outside", tmp.dir, "root/moved", io);
+    try expectHasSubtree(&backend, "moved");
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/moved/after", .data = "y" });
+    try expectHasPath(&backend, "moved/after");
+}
+
+test "normal directory delete cleans watches and allows recreation" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/leaf", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.deleteDir(io, "root/leaf");
+    try expectHasSubtree(&backend, "leaf");
+
+    try tmp.dir.createDir(io, "root/leaf", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/leaf/pre", .data = "x" });
+    try expectHasSubtree(&backend, "leaf");
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/leaf/after", .data = "y" });
+    try expectHasPath(&backend, "leaf/after");
+}
+
+test "directory rename latches rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/a", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/a", tmp.dir, "root/b", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.rebuild);
+}
+
+test "root self loss is terminal root_changed" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root", tmp.dir, "moved", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.root_changed);
+    try testing.expect(!seen.rebuild);
+}
+
+test "max_dirs budget rejects without leaking a watcher" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/one", .default_dir);
+    try tmp.dir.createDir(io, "root/one/two", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+
+    try testing.expectError(
+        error.DirectoryBudgetExceeded,
+        Backend.init(testing.allocator, io, root, "/", testOptions(2)),
+    );
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(3));
+    defer backend.deinit();
+    try expectDrained(&backend);
+}
+
+test "application queue overflow is rescan, not rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    const options: core.Options = .{ .max_dirs = 8, .max_changes = 1, .max_bytes = 4 };
+    var backend: Backend = try .init(testing.allocator, io, root, "/", options);
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/a", .data = "one" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/b", .data = "two" });
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.rescan);
+    try testing.expect(!seen.rebuild);
+}
+
+test "malformed and overflow records latch rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    var truncated: [8]u8 = @splat(0);
+    try testing.expect(backend.processBuffer(&truncated) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+    backend.deinit();
+    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    try expectDrained(&backend);
+
+    var overflow: [16]u8 = @splat(0);
+    mem.writeInt(u32, overflow[0..4], @bitCast(@as(i32, -1)), .native);
+    mem.writeInt(u32, overflow[4..8], in_q_overflow, .native);
+    mem.writeInt(u32, overflow[12..16], 0, .native);
+    try testing.expect(backend.processBuffer(&overflow) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+}
