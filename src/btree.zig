@@ -51,9 +51,10 @@
 //! list instead of returning them to the allocator. None of that is here.
 //! Adding it is a separate design, not a flag on this one.
 //!
-//! Keys are values: the map copies a key into the separators that route to
-//! it, and never frees a key. `[]const u8` keys are slices the caller owns
-//! and must keep alive while the map holds them.
+//! The map copies keys into separators and never frees a key. For `[]const u8`
+//! keys, the caller owns the bytes and must keep them intact until removal.
+//! A value update keeps the original key. A failed insertion retains no
+//! reference to the new key.
 //!
 //! The map grows, and it owns the entries, so a pointer it hands out does not
 //! survive every call. `getPtr`, `getOrPut`, and an iterator address a leaf;

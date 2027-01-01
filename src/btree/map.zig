@@ -367,6 +367,14 @@ pub fn Custom(
             // them before the search: a window at the old prefix would order
             // the new key against keys it does not share that prefix with.
             self.widenExtremes(key);
+            errdefer {
+                // A split can fail after other splits changed the path.
+                // Restore the fences from the keys the tree actually holds.
+                self.lowest = self.extremeKey(0);
+                self.highest = self.extremeKey(1);
+                self.updateSharedPrefix();
+                self.refitSpines();
+            }
 
             var root = self.root.?;
             if (isFull(root)) root = try self.splitRoot(gpa, root);
@@ -442,10 +450,7 @@ pub fn Custom(
                     const value = leaf.elements[found.pos].value;
                     self.removeElement(leaf, found.pos);
                     self.used -= 1;
-                    var min_moved = false;
-                    if (found.pos == 0 and leaf.header.len > 0) {
-                        min_moved = self.refreshLow(path[0..depth], leaf);
-                    }
+                    const min_moved = found.pos == 0 and self.refreshLow(path[0..depth], leaf);
                     self.refreshPath(path[0..depth]);
                     self.rebalanceUp(gpa, path[0..depth]);
                     self.fixRoot(gpa);
@@ -893,7 +898,18 @@ pub fn Custom(
         /// refit walks the matching spine. Returns whether the map's smallest
         /// key moved.
         fn refreshLow(self: *Self, path: []const Frame, leaf: *Leaf) bool {
-            leaf.low = leaf.elements[0].key;
+            if (leaf.header.len > 0) {
+                leaf.low = leaf.elements[0].key;
+            } else {
+                if (path.len == 0) return false;
+                // With max = 3 a non-root leaf can lose its only key. A
+                // borrow or merge from the right gives it that sibling's
+                // minimum. A borrow from the left replaces this fence,
+                // and a merge into the left sibling discards it.
+                const frame = path[path.len - 1];
+                if (frame.index == frame.node.len) return false;
+                leaf.low = lowOf(asInternal(frame.node).children[frame.index + 1]);
+            }
             var node: Node = @alignCast(&leaf.header);
             var i = path.len;
             while (i > 0) {
@@ -901,8 +917,11 @@ pub fn Custom(
                 const frame = path[i];
                 const parent = asInternal(frame.node);
                 const idx = frame.index;
-                self.refitSpineAt(node, childFences(parent, idx, frame.fences), 0);
+                // A first child inherits its parent's old lower fence.
+                // Propagate the new minimum up to its separator before a
+                // refit writes that fence back down the spine.
                 if (idx > 0) {
+                    self.refitSpineAt(node, childFences(parent, idx, frame.fences), 0);
                     self.setWindow(parent, idx - 1);
                     const previous = childFences(parent, idx - 1, frame.fences);
                     self.refitSpineAt(parent.children[idx - 1], previous, 1);
@@ -996,11 +1015,8 @@ pub fn Custom(
 
         // --- extremes ---
 
-        /// Move the outer fences out to `key` when it lies outside the tree,
-        /// and refit the spine whose fence moved. A fence that is too low (or
-        /// too high) only shortens the shared prefix, which stays correct; an
-        /// insert that later fails leaves the map with a wider range than its
-        /// keys, and the next removal of that extreme recomputes it.
+        /// Widen the outer fences before the search for a new extreme.
+        /// `getOrPut` restores them if a split fails.
         fn widenExtremes(self: *Self, key: K) void {
             var moved = false;
             if (self.lowest) |lowest| {
@@ -1303,6 +1319,8 @@ pub fn Custom(
         fn checkInvariants(self: *const Self) !void {
             const root = self.root orelse {
                 try testing.expectEqual(@as(usize, 0), self.used);
+                try testing.expect(self.lowest == null);
+                try testing.expect(self.highest == null);
                 return;
             };
             var leaf_depth: ?usize = null;
@@ -1310,6 +1328,8 @@ pub fn Custom(
             const outer: Fences = .{ .low = self.lowest, .high = self.highest };
             try self.checkNode(root, outer, 0, true, &leaf_depth, &seen);
             try testing.expectEqual(self.used, seen);
+            try testing.expectEqual(self.first().?.key_ptr.*, self.lowest);
+            try testing.expectEqual(self.last().?.key_ptr.*, self.highest);
         }
 
         fn checkNode(
@@ -1323,6 +1343,8 @@ pub fn Custom(
         ) !void {
             const n: usize = node.len;
             try testing.expect(n <= max);
+            try testing.expect(n > 0);
+            if (!is_root) try testing.expect(n >= min);
             // A prefix shorter than the fences allow is safe, only slower: a
             // stale one must never be longer, or the windows would compare
             // bytes the keys do not share.
@@ -1330,10 +1352,9 @@ pub fn Custom(
             switch (node.kind) {
                 .leaf => {
                     const leaf = asLeaf(node);
-                    if (!is_root) try testing.expect(n >= min);
-                    // The separator to the left of a leaf is its own
-                    // smallest key, exactly.
-                    if (fences.low) |low| try testing.expect(self.compare(leaf.low, low) == .eq);
+                    // Check the stored key itself. For slices this includes
+                    // the pointer, even if the bytes compare equal.
+                    try testing.expectEqual(leaf.elements[0].key, leaf.low);
                     for (0..n) |i| {
                         const key = leaf.elements[i].key;
                         if (i > 0) {
@@ -1357,12 +1378,7 @@ pub fn Custom(
                 },
                 .internal => {
                     const in = asInternal(node);
-                    if (is_root) {
-                        try testing.expect(n >= 1);
-                    } else {
-                        try testing.expect(n >= min);
-                    }
-                    if (fences.low) |low| try testing.expect(self.compare(in.low, low) == .eq);
+                    try testing.expectEqual(lowOf(in.children[0]), in.low);
                     for (0..n) |i| {
                         const separator = lowOf(in.children[i + 1]);
                         if (i > 0) {
@@ -1694,6 +1710,55 @@ test "string keys with a long shared prefix" {
     try testing.expectEqual(@as(usize, 512), i);
 }
 
+test String {
+    const gpa = testing.allocator;
+    var storage: [1024][8]u8 = undefined;
+    var map: String(u32) = .empty;
+    defer map.clearAndFree(gpa);
+    for (&storage, 0..) |*buf, i| {
+        const key = try mem.print(buf, "key/{d:0>4}", .{i});
+        try map.put(gpa, key, @intCast(i));
+    }
+
+    // Leave a spare entry in the leaf so the separator above it moves
+    // without a merge. The caller can reuse each key buffer after removal.
+    try map.put(gpa, "key/0240x", 1024);
+    try testing.expectEqual(240, map.fetchRemove(gpa, "key/0240").?);
+    try map.checkInvariants();
+    @memset(&storage[240], 0xff);
+    try testing.expect(map.remove(gpa, "key/0000"));
+    try map.checkInvariants();
+    @memset(&storage[0], 0xff);
+
+    try testing.expectEqualStrings("key/0001", map.first().?.key_ptr.*);
+    var it = map.iteratorFrom("key/0240", true);
+    try testing.expectEqualStrings("key/0240x", it.next().?.key_ptr.*);
+    try testing.expectEqualStrings("key/0241", it.next().?.key_ptr.*);
+    try testing.expectEqual(1024, map.get("key/0240x").?);
+}
+
+test Custom {
+    const gpa = testing.allocator;
+    var map: Custom([]const u8, void, BytesContext, .{ .max = 3 }) = .empty;
+    defer map.clearAndFree(gpa);
+
+    // Empty the leftmost leaf. Its right sibling lends the new minimum.
+    for ([_][]const u8{ "a", "b", "c", "d" }) |key| try map.put(gpa, key, {});
+    try testing.expect(map.remove(gpa, "a"));
+    try map.checkInvariants();
+
+    // Empty interior leaves with a donor on either side, then merge
+    // through the internal nodes until the root disappears.
+    const more = [_][]const u8{ "a", "e", "f", "g", "h", "i", "j" };
+    for (more) |key| try map.put(gpa, key, {});
+    const drain = [_][]const u8{ "c", "g", "h", "f", "a", "b", "d", "e", "j", "i" };
+    for (drain) |key| {
+        try testing.expect(map.remove(gpa, key));
+        try map.checkInvariants();
+    }
+    try testing.expect(map.isEmpty());
+}
+
 test "a context without inline keys still orders" {
     const gpa = testing.allocator;
     const plain = struct {
@@ -1778,6 +1843,23 @@ test "random operations match a reference" {
         }
         try testing.expectEqual(expected_keys.items.len, i);
     }
+}
+
+test "failed splits do not retain the new key" {
+    const Worker = struct {
+        fn run(gpa: Allocator) !void {
+            var map: Custom([]const u8, void, BytesContext, .{ .max = 3 }) = .empty;
+            defer map.clearAndFree(gpa);
+            const keys = [_][]const u8{ "f", "g", "e", "h", "d", "i", "c", "j", "b", "k", "a" };
+            for (keys) |key| {
+                map.put(gpa, key, {}) catch |err| {
+                    try map.checkInvariants();
+                    return err;
+                };
+            }
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, Worker.run, .{});
 }
 
 test "allocation failure leaves no leak" {
