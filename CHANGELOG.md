@@ -18,6 +18,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
+- `sort.radix` skips digits that all items share.
 - `utf8.validate` checks ASCII inputs of 8 to 32 bytes with four word reads and no byte loop.
 - `hash.XxHash3_128`: LLVM builds use NEON on AArch64 and AVX2 or AVX-512F on x86-64 for inputs above 240 bytes. Other targets retain the scalar path.
   - The six NEON lanes and two scalar lanes improved throughput by 1.7x on Neoverse V3 and 2x on M1 Max for 1 MiB inputs.

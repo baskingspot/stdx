@@ -732,7 +732,7 @@ Use it for route tables, layered configuration, or a set of byte prefixes. For e
 
 `std.mem.sort` is the stable WikiSort/block sort, and `std.mem.sortUnstable` is pdqsort. `sort` adds the cases those do not cover.
 
-`sort.radix` is a stable LSD radix sort for signed and unsigned integers. It makes one pass per digit, so its cost does not depend on comparisons. The caller supplies a scratch slice at least as long as the items, and it must not overlap them. Use it for large, unordered integer arrays. `std.mem.sortUnstable` wins on sorted or nearly sorted input; at small sizes the fixed passes do not pay off.
+`sort.radix` is a stable LSD radix sort for signed and unsigned integers. It skips digits that all items share. The caller supplies a scratch slice at least as long as the items, and it must not overlap them. Use it for large, unordered integer arrays. For small or nearly sorted arrays, try `std.mem.sortUnstable`.
 
 ```zig
 {{ load_data(path="examples/sort_radix.zig", format="plain") | trim_end }}

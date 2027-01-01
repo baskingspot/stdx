@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const heap = std.heap;
+const math = std.math;
 const mem = std.mem;
 const sort = std.sort;
 
@@ -105,15 +106,29 @@ pub fn benchmarkPdqU32Sorted(b: *testingx.B) !void {
 }
 
 pub fn benchmarkRadixU64Random(b: *testingx.B) !void {
-    const allocator = heap.page_allocator;
-    const base = try allocator.alloc(u64, n);
-    defer allocator.free(base);
-    const items = try allocator.alloc(u64, n);
-    defer allocator.free(items);
-    const scratch = try allocator.alloc(u64, n);
-    defer allocator.free(scratch);
+    try benchRadixU64(b, math.maxInt(u64));
+}
+
+pub fn benchmarkRadixU64Low20Bits(b: *testingx.B) !void {
+    try benchRadixU64(b, math.maxInt(u20));
+}
+
+pub fn benchmarkRadixU64Sparse(b: *testingx.B) !void {
+    // One variable bit per digit. Every pass hits just two counters.
+    try benchRadixU64(b, 0x8008_0100_0080_0801);
+}
+
+fn benchRadixU64(b: *testingx.B, comptime mask: u64) !void {
+    const gpa = heap.page_allocator;
+    const base = try gpa.alloc(u64, n);
+    defer gpa.free(base);
+    const items = try gpa.alloc(u64, n);
+    defer gpa.free(items);
+    const scratch = try gpa.alloc(u64, n);
+    defer gpa.free(scratch);
     var seed: u64 = 0xabcdef0123456789;
     fillRandom(u64, base, &seed);
+    for (base) |*value| value.* &= mask;
 
     while (try b.loop()) {
         @memcpy(items, base);

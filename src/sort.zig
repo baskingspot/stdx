@@ -1,14 +1,13 @@
 //! Sorting that `std.mem.sort` does not have: a stable radix sort for
 //! integers, and selection of the k-th element.
 //!
-//! `radix` sorts signed and unsigned integers with one pass per digit. It is
-//! stable and needs a caller-owned scratch slice. `nth` partitions a slice so
-//! the value at `n` is the n-th smallest, in expected O(n); `select` returns
+//! `radix` sorts signed and unsigned integers with a caller-owned scratch
+//! slice. It skips digits that all items share. `nth` partitions a slice so
+//! the value at `n` is the n-th smallest, in expected O(n). `select` returns
 //! that value.
 //!
-//! Use `radix` for large, unordered integer arrays. `std.mem.sortUnstable`
-//! (pdqsort) wins on sorted or nearly sorted input; at small sizes the fixed
-//! passes do not pay off.
+//! Use `radix` for large, unordered integer arrays. For small or nearly
+//! sorted arrays, try `std.mem.sortUnstable`.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -51,12 +50,27 @@ pub fn radixAssumeCapacity(comptime T: type, items: []T, scratch: []T) void {
     else
         0;
 
-    var src = items;
-    // The slices swap after each pass, so a longer scratch would reach past items.
-    var dst = scratch[0..items.len];
-    var pass: u16 = 0;
-    while (pass < passes) : (pass += 1) {
+    // A stable pass over a shared digit preserves the order. One scan finds
+    // the digits that vary and stops as soon as all of them do. The sign
+    // bit flip cancels out of the XOR.
+    const first: U = @bitCast(items[0]);
+    var varying: U = 0;
+    var next: usize = 1;
+    for (0..passes) |pass| {
         const shift: Shift = @intCast(pass * digit_bits);
+        const mask = @as(U, math.maxInt(Digit)) << shift;
+        while (varying & mask == 0 and next < items.len) : (next += 1) {
+            varying |= @as(U, @bitCast(items[next])) ^ first;
+        }
+    }
+
+    var src = items;
+    // After each scatter the destination becomes the source. Keep both the same length.
+    var dst = scratch[0..items.len];
+    for (0..passes) |pass| {
+        const shift: Shift = @intCast(pass * digit_bits);
+        if (@as(Digit, @truncate(varying >> shift)) == 0) continue;
+
         var counts: [1 << digit_bits]usize = undefined;
         @memset(&counts, 0);
 
@@ -74,13 +88,12 @@ pub fn radixAssumeCapacity(comptime T: type, items: []T, scratch: []T) void {
 
         for (src) |item| {
             const digit: Digit = @truncate((@as(U, @bitCast(item)) ^ sign_bit) >> shift);
-            dst[counts[digit]] = item;
-            counts[digit] += 1;
+            const index = counts[digit];
+            counts[digit] = index + 1;
+            dst[index] = item;
         }
 
-        const tmp = src;
-        src = dst;
-        dst = tmp;
+        mem.swap([]T, &src, &dst);
     }
 
     if (src.ptr != items.ptr) @memcpy(items, src);
@@ -223,8 +236,7 @@ fn testRadix(comptime T: type) !void {
 
     @memset(values, 7);
     try radix(T, values, scratch);
-    try testing.expectEqual(@as(T, 7), values[0]);
-    try testing.expectEqual(@as(T, 7), values[values.len - 1]);
+    try testing.expect(mem.allEqual(T, values, 7));
 
     // Min and max.
     if (values.len >= 2) {
@@ -243,6 +255,25 @@ test "radix sorts every integer width and sign" {
     }
 }
 
+test radix {
+    inline for (.{ u32, i32 }) |T| {
+        const high: T = @bitCast(@as(u32, 0x8000_0000));
+        // Only low bits vary, both ends vary, or only the top bit varies.
+        for ([_][4]T{
+            .{ 0x1003, 0x1001, 0x1002, 0x1003 },
+            .{ high + 3, 2, high + 1, 1 },
+            .{ 7, high + 7, 7, 7 },
+        }) |input| {
+            var expected = input;
+            mem.sort(T, &expected, {}, sort.asc(T));
+            var items = input;
+            var scratch: [items.len]T = undefined;
+            try radix(T, &items, &scratch);
+            try testing.expectEqualSlices(T, &expected, &items);
+        }
+    }
+}
+
 test "radix handles empty and single-element slices" {
     var empty: [0]u32 = .{};
     var scratch: [0]u32 = .{};
@@ -256,12 +287,13 @@ test "radix handles empty and single-element slices" {
 test "radix leaves the memory around items alone when scratch is longer" {
     var buffer: [16]u32 = @splat(7);
     const items = buffer[4..8];
-    items.* = .{ 5, 3, 9, 1 };
+    // Vary every digit so the sort must read back from scratch.
+    items.* = .{ 5, 3, math.maxInt(u32), 1 };
     var scratch: [16]u32 = @splat(0);
 
     try radix(u32, items, &scratch);
 
-    try testing.expectEqualSlices(u32, &.{ 1, 3, 5, 9 }, items);
+    try testing.expectEqualSlices(u32, &.{ 1, 3, 5, math.maxInt(u32) }, items);
     for (buffer[0..4]) |item| try testing.expectEqual(7, item);
     for (buffer[8..]) |item| try testing.expectEqual(7, item);
 }
