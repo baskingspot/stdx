@@ -32,7 +32,14 @@ pub const InitError = Io.Dir.OpenError || native.InitError || error{
     RootChanged,
 };
 
-pub const NextError = Io.Cancelable || error{ReadFailed};
+/// Propagate `error.Canceled` from the task that owns the watcher.
+pub const NextError = Io.Cancelable || error{
+    /// The native descriptor failed. Discard the watcher and start again.
+    ReadFailed,
+};
+
+/// `error.ConcurrencyUnavailable` means the Io cannot wait for readiness.
+/// A caller with a native event loop can use `readinessFd` and `next`.
 pub const WaitError = NextError || Io.ConcurrentError;
 
 /// A single consumer owns the watcher. Calls must not overlap. The allocator
@@ -135,19 +142,26 @@ pub const Watcher = struct {
             if (try self.next()) |batch| return batch;
             // Even a quiet stream can lose its root. A finite timeout also
             // selects poll rather than a direct nonblocking read in Io.Threaded.
-            var interval: Io.Clock.Duration = .{ .clock = .awake, .raw = .fromSeconds(1) };
+            const interval: Io.Clock.Duration = .{ .clock = .awake, .raw = .fromSeconds(1) };
             if (deadline) |end| {
-                const remaining = end.durationFromNow(self.io);
-                if (remaining.raw.toNanoseconds() <= 0) return error.Timeout;
-                if (remaining.raw.toNanoseconds() < interval.raw.toNanoseconds()) {
-                    interval = remaining;
+                const remaining = end.durationFromNow(self.io).raw;
+                if (remaining.toNanoseconds() <= 0) return error.Timeout;
+                // Threaded rounds poll timeouts down to whole milliseconds.
+                // Avoid a busy loop over the last fraction of a millisecond.
+                if (remaining.toMilliseconds() == 0) {
+                    try end.wait(self.io);
+                    continue;
+                }
+                if (remaining.toNanoseconds() <= interval.raw.toNanoseconds()) {
+                    try self.waitRead(.{ .deadline = end });
+                    continue;
                 }
             }
-            try self.waitRead(interval);
+            try self.waitRead(.{ .duration = interval });
         }
     }
 
-    fn waitRead(self: *Watcher, interval: Io.Clock.Duration) WaitError!void {
+    fn waitRead(self: *Watcher, timeout: Io.Timeout) WaitError!void {
         var wake: [1]u8 = undefined;
         const buffer: []u8 = if (builtin.os.tag == .linux) self.backend.buffer else &wake;
         const buffers = [_][]u8{buffer};
@@ -159,7 +173,7 @@ pub const Watcher = struct {
         } });
         // A read can win a race with the timer. Reap it before the stack
         // storage expires and never discard a completed inotify read.
-        const result = ops.awaitConcurrent(self.io, .{ .duration = interval });
+        const result = ops.awaitConcurrent(self.io, timeout);
         ops.cancel(self.io);
         result catch |err| switch (err) {
             error.Timeout => {},
@@ -355,7 +369,7 @@ test "a completed read survives a simultaneous timeout" {
     var watcher: Watcher = try .init(testing.allocator, controlled, path, .default);
     defer watcher.deinit();
     try tmp.dir.writeFile(io, .{ .sub_path = "winner", .data = "x" });
-    try watcher.waitRead(.{ .clock = .awake, .raw = .fromSeconds(1) });
+    try watcher.waitRead(.{ .duration = .{ .clock = .awake, .raw = .fromSeconds(1) } });
     const batch = try watcher.next() orelse return error.LostRead;
     try testing.expectEqualStrings("winner", batch.changes[0].path);
 }

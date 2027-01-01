@@ -168,7 +168,10 @@ pub const Backend = struct {
             const rc = linux.read(self.inotify_fd, self.buffer.ptr, self.buffer.len);
             switch (linux.errno(rc)) {
                 .SUCCESS => {},
-                .INTR => continue,
+                .INTR => {
+                    try self.io.checkCancel();
+                    continue;
+                },
                 .AGAIN => return self.queue.take(),
                 else => return error.ReadFailed,
             }
@@ -240,7 +243,7 @@ pub const Backend = struct {
                 return .stop;
             };
             if (first.name == null) {
-                if (self.handleSelfEvent(first.wd, first.mask) == .stop) return .stop;
+                if (try self.handleSelfEvent(first.wd, first.mask) == .stop) return .stop;
                 continue;
             }
             const first_name = first.name.?;
@@ -289,7 +292,7 @@ pub const Backend = struct {
         return name;
     }
 
-    fn handleSelfEvent(self: *Backend, wd: i32, mask: u32) EventResult {
+    fn handleSelfEvent(self: *Backend, wd: i32, mask: u32) Io.Cancelable!EventResult {
         if (wd == self.root_wd) {
             const lost = linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.IGNORED |
                 linux.IN.UNMOUNT;
@@ -326,12 +329,12 @@ pub const Backend = struct {
         wd: i32,
         path: []const u8,
         children: u32,
-    ) EventResult {
+    ) Io.Cancelable!EventResult {
         if (children > 0) {
             self.queue.lose(.rebuild);
             return .stop;
         }
-        if (!self.pathIsMissing(path)) {
+        if (!try self.pathIsMissing(path)) {
             self.queue.lose(.rebuild);
             return .stop;
         }
@@ -412,19 +415,19 @@ pub const Backend = struct {
         const source = self.watches.get(source_wd) orelse return false;
         if (self.paths.get(new_target) != null) return false;
 
-        const dest_fd = self.openRelativeOwned(new_target) catch return false;
+        const dest_fd = self.openRelativeOwned(new_target) catch |err| {
+            if (err == error.Canceled) return error.Canceled;
+            return false;
+        };
         defer closeFd(dest_fd);
-        const dest_identity = identityOfFd(dest_fd) catch return false;
+        const dest_identity = self.identityOfFd(dest_fd) catch |err| {
+            if (err == error.Canceled) return error.Canceled;
+            return false;
+        };
         if (dest_identity.inode != source.inode or dest_identity.device != source.device) {
             return false;
         }
-        if (self.openRelativeOwned(old_target)) |old_fd| {
-            closeFd(old_fd);
-            return false;
-        } else |err| switch (err) {
-            error.FileNotFound => {},
-            else => return false,
-        }
+        if (!try self.pathIsMissing(old_target)) return false;
         if (from_wd != to_wd) {
             const old_parent = self.watches.getPtr(from_wd) orelse return false;
             if (old_parent.children == 0) return false;
@@ -542,7 +545,7 @@ pub const Backend = struct {
 
     fn addWatchForFd(self: *Backend, fd: posix.fd_t, rel: []const u8) InstallError!AddOutcome {
         assert(rel.len == 0 or rel[0] != '/');
-        const identity = try identityOfFd(fd);
+        const identity = try self.identityOfFd(fd);
         if (self.paths.get(rel)) |existing_wd| {
             const existing = self.watches.get(existing_wd) orelse return error.WatchFailed;
             if (existing.inode == identity.inode and existing.device == identity.device) {
@@ -604,14 +607,14 @@ pub const Backend = struct {
         };
     }
 
-    fn identityOfFd(fd: posix.fd_t) InstallError!Identity {
+    fn identityOfFd(self: *const Backend, fd: posix.fd_t) InstallError!Identity {
         var info: linux.Statx = undefined;
         const request: linux.STATX = .{ .INO = true, .MODE = true };
         while (true) {
             const rc = linux.statx(fd, "", linux.AT.EMPTY_PATH, request, &info);
             switch (linux.errno(rc)) {
                 .SUCCESS => break,
-                .INTR => continue,
+                .INTR => try self.io.checkCancel(),
                 else => return error.WatchFailed,
             }
         }
@@ -632,7 +635,7 @@ pub const Backend = struct {
                 if (owned) closeFd(current);
                 return error.WatchFailed;
             }
-            const next_fd = openComponent(current, component) catch |err| {
+            const next_fd = self.openComponent(current, component) catch |err| {
                 if (owned) closeFd(current);
                 return err;
             };
@@ -643,13 +646,18 @@ pub const Backend = struct {
         return current;
     }
 
-    fn openComponent(parent: posix.fd_t, name: []const u8) InstallError!posix.fd_t {
+    fn openComponent(
+        self: *const Backend,
+        parent: posix.fd_t,
+        name: []const u8,
+    ) InstallError!posix.fd_t {
         if (name.len == 0 or name.len > posix.NAME_MAX) return error.NameTooLong;
         var name_buf: [posix.NAME_MAX + 1]u8 = undefined;
         @memcpy(name_buf[0..name.len], name);
         name_buf[name.len] = 0;
         const name_z: [*:0]const u8 = @ptrCast(&name_buf);
         while (true) {
+            try self.io.checkCancel();
             const rc = linux.openat(parent, name_z, open_dir_flags, 0);
             switch (linux.errno(rc)) {
                 .SUCCESS => return @intCast(rc),
@@ -719,7 +727,9 @@ pub const Backend = struct {
             linux.DT.DIR => try self.enqueueChild(rel, name, pending),
             linux.DT.UNKNOWN => {
                 const name_z: [*:0]const u8 = @ptrCast(name_field.ptr);
-                if (try isDirectoryNamed(fd, name_z)) try self.enqueueChild(rel, name, pending);
+                if (try self.isDirectoryNamed(fd, name_z)) {
+                    try self.enqueueChild(rel, name, pending);
+                }
             },
             else => {},
         }
@@ -734,10 +744,15 @@ pub const Backend = struct {
         return name;
     }
 
-    fn isDirectoryNamed(fd: posix.fd_t, name_z: [*:0]const u8) InstallError!bool {
+    fn isDirectoryNamed(
+        self: *const Backend,
+        fd: posix.fd_t,
+        name_z: [*:0]const u8,
+    ) InstallError!bool {
         var info: linux.Statx = undefined;
         const request: linux.STATX = .{ .TYPE = true, .MODE = true };
         while (true) {
+            try self.io.checkCancel();
             const rc = linux.statx(
                 fd,
                 name_z,
@@ -784,9 +799,10 @@ pub const Backend = struct {
         return buf[0..needed];
     }
 
-    fn pathIsMissing(self: *const Backend, rel: []const u8) bool {
+    fn pathIsMissing(self: *const Backend, rel: []const u8) Io.Cancelable!bool {
         if (rel.len == 0) return false;
         const fd = self.openRelativeOwned(rel) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
             error.FileNotFound => return true,
             else => return false,
         };
@@ -922,6 +938,25 @@ fn expectHasSubtree(backend: *Backend, expected: []const u8) !void {
     try testing.expect(seen.hasSubtree(expected));
 }
 
+// IN_DELETE on the parent can precede IN_IGNORED on the child. The kernel
+// can keep the inode alive until another process drops its last reference.
+fn awaitRetirement(backend: *Backend, path: []const u8) !void {
+    var fds = [_]posix.pollfd{.{
+        .fd = backend.readinessFd(),
+        .events = posix.POLL.IN,
+        .revents = 0,
+    }};
+    for (0..64) |_| {
+        if (!backend.paths.contains(path)) return;
+        if (try posix.poll(&fds, 1000) == 0) return error.WatchNotRetired;
+        var seen: Seen = .{};
+        defer seen.deinit();
+        try drain(backend, &seen);
+        try testing.expect(!seen.rebuild and !seen.root_changed);
+    }
+    return error.WatchNotRetired;
+}
+
 fn openFdCount() !usize {
     var dir: Io.Dir = try .openDirAbsolute(testing.io, "/proc/self/fd", .{ .iterate = true });
     defer dir.close(testing.io);
@@ -1048,6 +1083,7 @@ test "normal directory delete cleans watches and allows recreation" {
 
     try tmp.dir.deleteDir(io, "root/leaf");
     try expectHasSubtree(&backend, "leaf");
+    try awaitRetirement(&backend, "leaf");
 
     try tmp.dir.createDir(io, "root/leaf", .default_dir);
     try tmp.dir.writeFile(io, .{ .sub_path = "root/leaf/pre", .data = "x" });
@@ -1088,6 +1124,8 @@ test "mass deletion prunes watches and keeps the budget available" {
         try tmp.dir.deleteDir(io, rel);
     }
     try tmp.dir.deleteDir(io, "root/nested/child");
+    try expectHasSubtree(&backend, "nested/child");
+    try awaitRetirement(&backend, "nested/child");
     try tmp.dir.deleteDir(io, "root/nested");
     var seen: Seen = .{};
     defer seen.deinit();
@@ -1095,6 +1133,10 @@ test "mass deletion prunes watches and keeps the budget available" {
     try testing.expect(!seen.rebuild);
     try testing.expect(!seen.root_changed);
     try testing.expect(seen.hasSubtree("nested"));
+    try awaitRetirement(&backend, "nested");
+    for (0..leaf_count) |i| {
+        try awaitRetirement(&backend, try mem.print(&name_buf, "l{d}", .{i}));
+    }
 
     index = 0;
     while (index < leaf_count) : (index += 1) {
@@ -1131,8 +1173,10 @@ test "repeated adoption is idempotent at the directory budget" {
 
     try tmp.dir.deleteDir(io, "root/sub/leaf");
     try expectHasSubtree(&backend, "sub/leaf");
+    try awaitRetirement(&backend, "sub/leaf");
     try tmp.dir.deleteDir(io, "root/sub");
     try expectHasSubtree(&backend, "sub");
+    try awaitRetirement(&backend, "sub");
 
     try tmp.dir.createDir(io, "root/sub", .default_dir);
     try tmp.dir.createDir(io, "root/sub/leaf", .default_dir);
@@ -1157,7 +1201,7 @@ test "ignored watch on a present directory latches rebuild" {
     try expectDrained(&backend);
 
     const leaf_wd = backend.paths.get("leaf") orelse return error.TestUnexpectedResult;
-    try testing.expect(backend.handleSelfEvent(leaf_wd, linux.IN.IGNORED) == .stop);
+    try testing.expect(try backend.handleSelfEvent(leaf_wd, linux.IN.IGNORED) == .stop);
     try testing.expect(backend.queue.take().? == .rebuild);
 }
 
@@ -1176,7 +1220,7 @@ test "ignored watch with watched descendants latches rebuild" {
 
     const parent_wd = backend.paths.get("parent") orelse return error.TestUnexpectedResult;
     try tmp.dir.rename("root/parent", tmp.dir, "moved", io);
-    try testing.expect(backend.handleSelfEvent(parent_wd, linux.IN.IGNORED) == .stop);
+    try testing.expect(try backend.handleSelfEvent(parent_wd, linux.IN.IGNORED) == .stop);
     try testing.expect(backend.queue.take().? == .rebuild);
 }
 
@@ -1351,8 +1395,10 @@ test "cross-parent paired rename moves watches and parent counts" {
     try expectHasSubtree(&backend, "p");
     try tmp.dir.deleteDir(io, "root/q/y/child");
     try expectHasSubtree(&backend, "q/y/child");
+    try awaitRetirement(&backend, "q/y/child");
     try tmp.dir.deleteDir(io, "root/q/y");
     try expectHasSubtree(&backend, "q/y");
+    try awaitRetirement(&backend, "q/y");
 
     try tmp.dir.createDir(io, "root/q/y", .default_dir);
     try tmp.dir.writeFile(io, .{ .sub_path = "root/q/y/fresh", .data = "y" });
@@ -1652,4 +1698,25 @@ test "cancellation releases partial registration and invalidates partial adoptio
         try testing.expect((try backend.next()).? == .rebuild);
     }
     try testing.expectEqual(fd_count, try openFdCount());
+}
+
+test "recreation while a deleted directory is still open cannot inherit its watch" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "leaf", .default_dir);
+    const held = try tmp.dir.openDir(io, "leaf", .{ .iterate = true });
+    defer held.close(io);
+    var backend: Backend = try .init(testing.allocator, io, tmp.dir, "/", testOptions(2));
+    defer backend.deinit();
+    try tmp.dir.deleteDir(io, "leaf");
+    try expectHasSubtree(&backend, "leaf");
+    try tmp.dir.createDir(io, "leaf", .default_dir);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    if (seen.rebuild) return;
+    // If the filesystem retired the watch immediately, prove fresh coverage.
+    try tmp.dir.writeFile(io, .{ .sub_path = "leaf/new", .data = "x" });
+    try expectHasPath(&backend, "leaf/new");
 }
