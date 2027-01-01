@@ -156,3 +156,23 @@ test "reject relative and truncated paths before opening the root" {
     try testing.expectError(error.InvalidRoot, Watcher.init(gpa, io, "relative", .default));
     try testing.expectError(error.InvalidRoot, Watcher.init(gpa, io, "/tmp\x00/other", .default));
 }
+
+test "a root symlink cannot silently switch the watcher to another tree" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "first");
+    try tmp.dir.createDirPath(io, "second");
+    try tmp.dir.symLink(io, "first", "link", .{});
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(io, &buf);
+    const path = try testing.allocator.printSentinel("{s}/link", .{buf[0..n]}, 0);
+    defer testing.allocator.free(path);
+    var watcher: Watcher = try .init(testing.allocator, io, path, .default);
+    defer watcher.deinit();
+    try testing.expect(watcher.checkRoot());
+    try tmp.dir.symLink(io, "second", "replacement", .{});
+    try tmp.dir.rename("replacement", tmp.dir, "link", io);
+    try testing.expect(!watcher.checkRoot());
+    try testing.expect((try watcher.next()).? == .root_changed);
+}

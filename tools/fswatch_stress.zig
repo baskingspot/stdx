@@ -412,7 +412,10 @@ const TreeMap = struct {
     }
 
     fn removeSubtree(self: *TreeMap, rel: []const u8) !void {
-        if (self.entries.count() == 0) return;
+        // The model always stores a directory before its children. A deleted
+        // file cannot own any descendants, so avoid a table walk per unlink.
+        const entry = self.entries.get(rel) orelse return;
+        if (entry.kind == .file) return self.remove(rel);
         var doomed: std.ArrayList([]const u8) = .empty;
         defer doomed.deinit(self.gpa);
         var it = self.entries.iterator();
@@ -593,12 +596,11 @@ const OwnedTemp = struct {
                 error.PathAlreadyExists => continue,
                 else => return err,
             };
-            const owned = base.openDir(io, name, .{ .iterate = true }) catch |err| {
-                base.deleteTree(io, name) catch |delete_err| {
-                    print("fswatch_stress: cleanup failed: {t}\n", .{delete_err});
-                };
-                return err;
+            errdefer base.deleteDir(io, name) catch |err| {
+                print("fswatch_stress: cleanup failed: {t}\n", .{err});
             };
+            const owned = try base.openDir(io, name, .{ .iterate = true, .follow_symlinks = false });
+            errdefer owned.close(io);
             const name_copy = try arena.dupe(u8, name);
             const owned_abs = try Io.Dir.path.join(arena, &.{ base_abs, name_copy });
             return .{
@@ -1144,9 +1146,9 @@ fn run(init: std.process.Init, config: Config, out: *Io.Writer) !void {
     var round: u32 = 0;
     while (round < config.rounds) : (round += 1) {
         var root: Io.Dir = try .openDirAbsolute(io, root_z, .{ .iterate = true });
+        defer root.close(io);
         const mutation_start = nowNs(io);
         try mutator.runBurst(io, root, config.burst, &expected);
-        root.close(io);
         session.stats.mutation_ns += elapsedNs(mutation_start, nowNs(io));
         const drain_start = nowNs(io);
         try drain(&session, &model, config.quiet_ms, config.deadline_ms);

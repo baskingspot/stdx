@@ -1166,3 +1166,29 @@ test "a burst of small file changes fits in default batches without a scan" {
     }
     try testing.expect(hints >= 2);
 }
+
+test "an internal symlink never admits the target, even after a directory swap" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "root");
+    try tmp.dir.createDirPath(io, "outside/deep");
+    try tmp.dir.symLink(io, "../outside", "root/link", .{});
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(1));
+    defer backend.deinit();
+
+    // The CREATE record describes a directory, but by the time the consumer
+    // opens it the name refers to a symlink. Only the root fits the budget.
+    try root.createDir(io, "swap", .default_dir);
+    try root.deleteDir(io, "swap");
+    try root.symLink(io, "../outside", "swap", .{});
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.hasSubtree("swap"));
+    try testing.expect(!seen.rebuild and !seen.rescan and !seen.root_changed);
+    try tmp.dir.writeFile(io, .{ .sub_path = "outside/deep/file", .data = "ignored" });
+    try expectDrained(&backend);
+}
