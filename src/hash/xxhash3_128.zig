@@ -1,7 +1,7 @@
 // XXH3-128 ported from Cyan4973/xxHash xxhash.h (repository root), tag v0.8.4.
 // The algorithm and constants are transcribed verbatim; the structure is
-// adapted to Zig (readInt reads, u128 multiply, AArch64 LLVM non-Apple 6:2
-// vector long path, scalar fallback elsewhere).
+// adapted to Zig (readInt reads, u128 multiply, AArch64 LLVM 6:2 vector long
+// path, scalar fallback elsewhere).
 //
 // xxHash - Extremely Fast Hash algorithm
 // Header File
@@ -75,7 +75,19 @@ const midsize_max = 240;
 const midsize_start_offset = 3;
 const midsize_last_offset = 17;
 
-const default_secret: [secret_size]u8 = .{
+// Compile-time target choice: the AArch64 vector long path uses LLVM inline
+// asm barriers, so it runs only on LLVM AArch64 with NEON. Every other
+// target and backend uses the scalar accumulator and scalar secret
+// derivation. No runtime dispatch.
+const use_aarch64_vector = builtin.cpu.arch == .aarch64 and
+    std.Target.aarch64.featureSetHas(builtin.cpu.features, .neon) and
+    builtin.zig_backend == .stage2_llvm;
+const apple_vector = use_aarch64_vector and builtin.os.tag.isDarwin();
+
+// On Apple, a vector secret load that straddles a 16 KiB page boundary is
+// about twice as slow. Align the default secret so it stays in one page.
+const secret_align = if (apple_vector) 16 * 1024 else 1;
+const default_secret: [secret_size]u8 align(secret_align) = .{
     0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c,
     0xde, 0xd4, 0x6d, 0xe9, 0x83, 0x90, 0x97, 0xdb, 0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f,
     0xcb, 0x79, 0xe6, 0x4e, 0xcc, 0xc0, 0xe5, 0x78, 0x82, 0x5a, 0xd0, 0x7d, 0xcc, 0xff, 0x72, 0x21,
@@ -364,6 +376,21 @@ fn hash129to240(seed: u64, input: []const u8) Hash128 {
 /// accumulator over full 1024-byte blocks, and merge the eight lanes.
 fn hashLong(seed: u64, input: []const u8) Hash128 {
     if (seed == 0) return hashLongSecret(input, &default_secret);
+    if (apple_vector and !@inComptime()) {
+        // Keep the 192-byte custom secret inside one 16 KiB page so the
+        // vector stripe loads never straddle a page boundary.
+        const page_size = 16 * 1024;
+        var storage: [secret_size + 192]u8 align(16) = undefined;
+        const raw_addr = @intFromPtr(&storage);
+        const page_offset = raw_addr & (page_size - 1);
+        const offset: usize = if (page_offset + secret_size > page_size)
+            page_size - page_offset
+        else
+            0;
+        const custom_secret: *[secret_size]u8 = @ptrCast(&storage[offset]);
+        deriveSecret(custom_secret, seed);
+        return hashLongSecret(input, custom_secret);
+    }
     var custom_secret: [secret_size]u8 = undefined;
     deriveSecret(&custom_secret, seed);
     return hashLongSecret(input, &custom_secret);
@@ -435,15 +462,6 @@ fn accumulateStripes(
     }
 }
 
-// Compile-time target choice: the AArch64 vector long path uses LLVM inline
-// asm barriers, so it runs only on LLVM non-Apple AArch64 with NEON. Every
-// other target and backend uses the scalar accumulator and scalar secret
-// derivation. No runtime dispatch.
-const use_aarch64_vector = builtin.cpu.arch == .aarch64 and
-    std.Target.aarch64.featureSetHas(builtin.cpu.features, .neon) and
-    builtin.zig_backend == .stage2_llvm and
-    !builtin.os.tag.isDarwin();
-
 const Vec2u64 = @Vector(2, u64);
 const Vec2u32 = @Vector(2, u32);
 const Vec4u64 = @Vector(4, u64);
@@ -499,6 +517,18 @@ inline fn accumulateQuad(
 inline fn scrambleVec(acc: Vec2u64, key: Vec2u64) Vec2u64 {
     const shifted = acc >> @as(@Vector(2, u6), @splat(47));
     const mixed = (acc ^ shifted) ^ key;
+    if (apple_vector) {
+        // AArch64 has no 64-bit lane multiply. Split each lane into its high
+        // and low 32-bit halves and widen, as upstream's NEON scramble does.
+        const prime32: u32 = @truncate(prime32_1);
+        const words: Vec4u32 = @bitCast(mixed);
+        const hi_prod: Vec4u32 = words *% @as(Vec4u32, .{ 0, prime32, 0, prime32 });
+        const hi64: Vec2u64 = @bitCast(hi_prod);
+        const low: Vec2u32 = @truncate(mixed);
+        const lo_prod: Vec2u64 = @as(Vec2u64, @as(Vec2u32, low)) *
+            @as(Vec2u64, @as(Vec2u32, @splat(prime32)));
+        return hi64 +% lo_prod;
+    }
     return mixed *% @as(Vec2u64, @splat(prime32_1));
 }
 

@@ -17,7 +17,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
-- `hash.XxHash3_128`: long inputs on non-Apple AArch64 use a 6:2 NEON/scalar stripe scheduler and vector seeded secret setup, about 1.7x faster on 16 KiB to 1 MiB. Other targets and backends keep the scalar path.
+- `hash.XxHash3_128`: long inputs on AArch64 use a 6:2 NEON/scalar stripe scheduler and vector seeded secret setup. On Apple Silicon the vector scramble is tuned and secrets stay within one 16 KiB page. Other targets and backends keep the scalar path.
 
 ## [0.12.0] - 2026-12-28
 
