@@ -1192,6 +1192,10 @@ Poll `readinessFd()` for readability between drains. Leave reads and close to th
 
 On Linux, an inotify overflow can hide a new directory. A scan finds it but cannot install its missing watch. On macOS, a slow FSEvents client can lose a batch while the stream still covers the tree. A second loss during a scan requires another recovery pass.
 
+Linux needs `statx`, inotify and `/proc/self/fd`. Each directory uses one watch, including the root. `Options.default.max_dirs` caps the table at 65,536 directories. The kernel also enforces a per-user quota. A move out of a watched directory can require a rebuild even if the destination is in the same tree.
+
+On macOS, a serial dispatch queue receives FSEvents. The stream covers the tree recursively and ignores `max_dirs`. Both backends reserve two batches of up to `max_changes` hints and `max_bytes` path bytes each.
+
 Notifications cannot replace periodic audits. For example, Linux inotify can miss changes through memory maps. Root checks cannot prevent a rename after the check.
 
 # Logging transport

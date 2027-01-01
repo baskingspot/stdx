@@ -13,15 +13,27 @@ const core = @import("fswatch/core.zig");
 const darwin_backend = @import("fswatch/darwin.zig");
 const linux_backend = @import("fswatch/linux.zig");
 
-const Backend = switch (builtin.os.tag) {
-    .linux => linux_backend.Backend,
-    .macos => darwin_backend.Backend,
+const native = switch (builtin.os.tag) {
+    .linux => linux_backend,
+    .macos => darwin_backend,
     else => @compileError("fswatch requires Linux or macOS"),
 };
 
 pub const Options = core.Options;
 pub const Batch = core.Batch;
 pub const Change = core.Change;
+
+pub const InitError = Io.Dir.OpenError || native.InitError || error{
+    /// The path is relative or contains an embedded zero byte.
+    InvalidRoot,
+    /// The OS did not return an identity for the open root.
+    RootUnavailable,
+    /// The path no longer identifies the open directory after registration.
+    RootChanged,
+};
+
+/// The native descriptor failed. Reopen the watcher before the next scan.
+pub const NextError = error{ReadFailed};
 
 /// A single consumer owns the watcher. Calls must not overlap. The allocator
 /// and the native Io implementation must outlive the watcher.
@@ -31,12 +43,12 @@ pub const Watcher = struct {
     path: [:0]const u8,
     root: Io.Dir,
     identity: Identity,
-    backend: Backend,
+    backend: native.Backend,
     detached: bool,
 
     /// Copy the absolute path and open the root. A symlink at the root
     /// resolves to its target. A different target invalidates the binding.
-    pub fn init(gpa: Allocator, io: Io, root: [:0]const u8, options: Options) !Watcher {
+    pub fn init(gpa: Allocator, io: Io, root: [:0]const u8, options: Options) InitError!Watcher {
         if (!Io.Dir.path.isAbsolute(root)) return error.InvalidRoot;
         if (std.mem.findScalar(u8, root, 0) != null) return error.InvalidRoot;
         const path = try gpa.dupeSentinel(u8, root, 0);
@@ -44,7 +56,7 @@ pub const Watcher = struct {
         const dir: Io.Dir = try .openDirAbsolute(io, path, .{ .iterate = true });
         errdefer dir.close(io);
         const identity = identify(.{ .handle = dir.handle }) orelse return error.RootUnavailable;
-        var backend = try Backend.init(gpa, io, dir, path, options);
+        var backend = try native.Backend.init(gpa, io, dir, path, options);
         errdefer backend.deinit();
         if (!identity.matches(path)) return error.RootChanged;
         return .{
@@ -85,7 +97,7 @@ pub const Watcher = struct {
     /// Directory registration and identity checks can perform filesystem I/O.
     /// Finish each batch before the next call, which invalidates its slices.
     /// After an error discard this watcher and establish coverage anew.
-    pub fn next(self: *Watcher) !?Batch {
+    pub fn next(self: *Watcher) NextError!?Batch {
         if (!self.checkRoot()) return .root_changed;
         const batch = try self.backend.next() orelse return null;
         if (batch == .root_changed) self.detached = true;
@@ -136,4 +148,11 @@ fn identify(source: Source) ?Identity {
 test {
     testing.refAllDecls(@This());
     _ = @import("fswatch/integration_test.zig");
+}
+
+test "reject relative and truncated paths before opening the root" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    try testing.expectError(error.InvalidRoot, Watcher.init(gpa, io, "relative", .default));
+    try testing.expectError(error.InvalidRoot, Watcher.init(gpa, io, "/tmp\x00/other", .default));
 }

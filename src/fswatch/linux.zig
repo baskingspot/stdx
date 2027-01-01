@@ -55,6 +55,8 @@ pub const InitError = error{
     DirectoryBudgetExceeded,
     /// The kernel refused another inotify watch with `ENOSPC`.
     WatchLimitExceeded,
+    /// The open directory has no visible entry under /proc/self/fd.
+    ProcFdUnavailable,
     AccessDenied,
     PermissionDenied,
     FileNotFound,
@@ -408,7 +410,7 @@ pub const Backend = struct {
             .NOMEM => error.SystemResources,
             .ACCES => error.AccessDenied,
             .PERM => error.PermissionDenied,
-            .NOENT => error.FileNotFound,
+            .NOENT => error.ProcFdUnavailable,
             .NOTDIR => error.NotDir,
             .MFILE => error.ProcessFdQuotaExceeded,
             .NFILE => error.SystemFdQuotaExceeded,
