@@ -559,41 +559,22 @@ const BurstHook = struct {
     }
 };
 
-const ActiveWriter = struct {
-    io: Io,
-    dir: Io.Dir,
-    sub_path: []const u8,
-
-    fn run(self: *ActiveWriter) !void {
-        var count: u32 = 0;
-        while (count < teardown_write_cap) : (count += 1) {
-            try self.dir.writeFile(self.io, .{
-                .sub_path = self.sub_path,
-                .data = "x",
-            });
-        }
-    }
-};
+fn writeContinuously(fx: *Fixture, sub_path: []const u8) !void {
+    for (0..teardown_write_cap) |_| try fx.write(sub_path, "x");
+}
 
 fn teardownUnderWrites(fx: *Fixture, sub_path: []const u8) !void {
     const io = fx.io;
-    var writer: ActiveWriter = .{
-        .io = io,
-        .dir = fx.tmp.dir,
-        .sub_path = sub_path,
+    var watcher: fswatch.Watcher = try .init(fx.gpa, io, fx.root_abs, .default);
+    var future = io.concurrent(writeContinuously, .{ fx, sub_path }) catch |err| {
+        watcher.deinit();
+        return err;
     };
-    var future = io.concurrent(ActiveWriter.run, .{&writer}) catch |err| switch (err) {
-        error.ConcurrencyUnavailable => return error.SkipZigTest,
-    };
-    defer future.cancel(io) catch {};
-
-    {
-        var watcher: fswatch.Watcher = try .init(fx.gpa, io, fx.root_abs, .default);
-        defer watcher.deinit();
-        try waitReadable(io, watcher.readinessFd(), Deadline.start(io, watch_deadline_ms));
-    }
-
-    future.cancel(io) catch |err| switch (err) {
+    const ready = waitReadable(io, watcher.readinessFd(), Deadline.start(io, watch_deadline_ms));
+    watcher.deinit();
+    const result = future.cancel(io);
+    try ready;
+    result catch |err| switch (err) {
         error.Canceled => {},
         else => return err,
     };

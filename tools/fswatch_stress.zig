@@ -884,51 +884,36 @@ fn applyBatch(session: *Session, model: *TreeMap, batch: fswatch.Batch) !void {
     }
 }
 
-fn pollReadiness(io: Io, watcher: *fswatch.Watcher, timeout_ms: i32) !void {
-    const fd = watcher.readinessFd();
-    if (fd < 0) {
-        const delay: Io.Duration = .fromMilliseconds(@max(1, timeout_ms));
-        try io.sleep(delay, .awake);
-        return;
-    }
-    var fds = [_]std.posix.pollfd{.{
-        .fd = fd,
-        .events = std.posix.POLL.IN,
-        .revents = 0,
-    }};
-    _ = try std.posix.poll(&fds, timeout_ms);
+fn waitForActivity(
+    watcher: *fswatch.Watcher,
+    io: Io,
+    start: Io.Timestamp,
+    quiet_ms: u32,
+    deadline_ms: u32,
+) !?fswatch.Batch {
+    const elapsed = elapsedNs(start, nowNs(io));
+    const limit = @as(u64, deadline_ms) * time.ns_per_ms;
+    if (elapsed >= limit) return error.DrainTimeout;
+    const quiet = @as(u64, quiet_ms) * time.ns_per_ms;
+    const ns = @min(quiet, limit - elapsed);
+    return watcher.waitTimeout(.{ .duration = .{
+        .clock = .awake,
+        .raw = .fromNanoseconds(ns),
+    } }) catch |err| switch (err) {
+        error.Timeout => if (ns < quiet) error.DrainTimeout else null,
+        else => |e| return e,
+    };
 }
 
 fn drain(session: *Session, model: *TreeMap, quiet_ms: u32, deadline_ms: u32) !void {
-    const io = session.io;
-    const quiet_ns = @as(u64, quiet_ms) * time.ns_per_ms;
-    const deadline_ns = @as(u64, deadline_ms) * time.ns_per_ms;
-    const start = nowNs(io);
-    var last_activity = start;
+    const start = nowNs(session.io);
     while (true) {
-        var progressed = false;
-        while (true) {
-            const watcher = try session.watcherPtr();
-            if (!watcher.checkRoot()) return error.RootChangedUnexpected;
-            const maybe_batch = try watcher.next();
-            const batch = maybe_batch orelse break;
-            progressed = true;
-            session.stats.batches += 1;
-            try applyBatch(session, model, batch);
-        }
-        const now = nowNs(io);
-        if (progressed) last_activity = now;
-        const total = elapsedNs(start, now);
-        const idle = elapsedNs(last_activity, now);
-        if (idle >= quiet_ns) return;
-        if (total >= deadline_ns) return error.DrainTimeout;
-        const remaining_quiet = quiet_ns - idle;
-        const remaining_total = deadline_ns - total;
-        var wait_ns = @min(remaining_quiet, remaining_total);
-        wait_ns = @min(wait_ns, 25 * time.ns_per_ms);
-        const timeout_ms: i32 = @intCast(@max(1, wait_ns / time.ns_per_ms));
+        // A rebuild replaces the watcher. Borrow it again after each batch.
         const watcher = try session.watcherPtr();
-        try pollReadiness(io, watcher, timeout_ms);
+        const batch = try waitForActivity(watcher, session.io, start, quiet_ms, deadline_ms) orelse
+            return;
+        session.stats.batches += 1;
+        try applyBatch(session, model, batch);
     }
 }
 
@@ -990,6 +975,22 @@ fn runMoveProbe(
     try expected.putFile("moved/sub/in.txt", "move-v2");
     try drain(session, model, config.quiet_ms, config.deadline_ms);
     try verifyOracle(expected, model, out);
+
+    const before = session.stats.rebuilds;
+    try root.rename("moved", root, "renamed", io);
+    try expected.removeSubtree("moved");
+    try expected.putDir("renamed");
+    try expected.putDir("renamed/sub");
+    try expected.putFile("renamed/sub/in.txt", "move-v2");
+    try drain(session, model, config.quiet_ms, config.deadline_ms);
+    try verifyOracle(expected, model, out);
+    try out.print("rename_rebuilds={d}\n", .{session.stats.rebuilds - before});
+
+    // A scan can hide a stale watch path until the first subsequent edit.
+    try sub.writeFile(io, .{ .sub_path = "in.txt", .data = "move-v3" });
+    try expected.putFile("renamed/sub/in.txt", "move-v3");
+    try drain(session, model, config.quiet_ms, config.deadline_ms);
+    try verifyOracle(expected, model, out);
 }
 
 fn runRootProbe(gpa: Allocator, arena: Allocator, io: Io, temp: *OwnedTemp) !void {
@@ -1004,23 +1005,11 @@ fn runRootProbe(gpa: Allocator, arena: Allocator, io: Io, temp: *OwnedTemp) !voi
     defer watcher.deinit();
     if (!watcher.checkRoot()) return error.RootProbeInvalidStart;
     try temp.owned.rename("root-probe", temp.owned, "root-probe-moved", io);
-    const start = nowNs(io);
-    var detected = false;
-    while (elapsedNs(start, nowNs(io)) < 2 * time.ns_per_s) {
-        if (!watcher.checkRoot()) {
-            detected = true;
-            break;
-        }
-        const maybe_batch = try watcher.next();
-        if (maybe_batch) |batch| {
-            if (std.meta.activeTag(batch) == .root_changed) {
-                detected = true;
-                break;
-            }
-        }
-        try pollReadiness(io, &watcher, 20);
-    }
-    if (!detected) return error.RootChangeNotDetected;
+    const batch = try watcher.waitTimeout(.{ .duration = .{
+        .clock = .awake,
+        .raw = .fromSeconds(2),
+    } });
+    if (batch != .root_changed) return error.RootChangeNotDetected;
 }
 
 fn waitForRebuild(
@@ -1029,33 +1018,15 @@ fn waitForRebuild(
     quiet_ms: u32,
     deadline_ms: u32,
 ) !bool {
-    const quiet_ns = @as(u64, quiet_ms) * time.ns_per_ms;
-    const deadline_ns = @as(u64, deadline_ms) * time.ns_per_ms;
     const start = nowNs(io);
-    var last_activity = start;
-    while (true) {
-        var progressed = false;
-        while (true) {
-            if (!watcher.checkRoot()) return error.RootChangedUnexpected;
-            const maybe_batch = try watcher.next();
-            const batch = maybe_batch orelse break;
-            progressed = true;
-            switch (std.meta.activeTag(batch)) {
-                .rebuild => return true,
-                .root_changed => return error.RootChangedUnexpected,
-                else => {},
-            }
+    while (try waitForActivity(watcher, io, start, quiet_ms, deadline_ms)) |batch| {
+        switch (batch) {
+            .rebuild => return true,
+            .root_changed => return error.RootChangedUnexpected,
+            else => {},
         }
-        const now = nowNs(io);
-        if (progressed) last_activity = now;
-        const total = elapsedNs(start, now);
-        const idle = elapsedNs(last_activity, now);
-        if (idle >= quiet_ns) return false;
-        if (total >= deadline_ns) return false;
-        const wait_ns = @min(@min(quiet_ns - idle, deadline_ns - total), 25 * time.ns_per_ms);
-        const timeout_ms: i32 = @intCast(@max(1, wait_ns / time.ns_per_ms));
-        try pollReadiness(io, watcher, timeout_ms);
     }
+    return false;
 }
 
 fn runCoverageProbe(

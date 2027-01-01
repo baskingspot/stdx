@@ -1413,20 +1413,22 @@ test "directory replace and exchange latch rebuild" {
     try tmp.dir.createDir(io, "root/dst", .default_dir);
     var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
     defer root.close(io);
-    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
-    defer backend.deinit();
-    try expectDrained(&backend);
+    {
+        var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+        defer backend.deinit();
+        try expectDrained(&backend);
 
-    try tmp.dir.rename("root/src", tmp.dir, "root/dst", io);
-    var seen: Seen = .{};
-    defer seen.deinit();
-    try drain(&backend, &seen);
-    try testing.expect(seen.rebuild);
-    backend.deinit();
+        try tmp.dir.rename("root/src", tmp.dir, "root/dst", io);
+        var seen: Seen = .{};
+        defer seen.deinit();
+        try drain(&backend, &seen);
+        try testing.expect(seen.rebuild);
+    }
 
     try tmp.dir.createDir(io, "root/e1", .default_dir);
     try tmp.dir.createDir(io, "root/e2", .default_dir);
-    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
     try expectDrained(&backend);
     const rc = linux.renameat2(
         root.handle,
@@ -1451,54 +1453,34 @@ test "malformed paired records and unmatched MOVE_SELF fail closed" {
     try tmp.dir.createDir(io, "root/b", .default_dir);
     var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
     defer root.close(io);
-    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
-    defer backend.deinit();
-    try expectDrained(&backend);
-
-    var buf: [256]u8 = undefined;
-    var offset: usize = 0;
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
-    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
-    try testing.expect(backend.queue.take().? == .rebuild);
-    backend.deinit();
-    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
-    try expectDrained(&backend);
-
-    const source_wd = backend.paths.get("a") orelse return error.TestUnexpectedResult;
-    offset = 0;
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_to_dir_mask, 8, "b");
-    offset = writeTestRecord(&buf, offset, source_wd, linux.IN.MOVE_SELF, 0, "");
-    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
-    try testing.expect(backend.queue.take().? == .rebuild);
-    backend.deinit();
-    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
-    try expectDrained(&backend);
-
-    const wrong_source_wd = backend.paths.get("b") orelse return error.TestUnexpectedResult;
-    offset = 0;
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_to_dir_mask, 7, "b");
-    offset = writeTestRecord(&buf, offset, wrong_source_wd, linux.IN.MOVE_SELF, 0, "");
-    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
-    try testing.expect(backend.queue.take().? == .rebuild);
-    backend.deinit();
-    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
-    try expectDrained(&backend);
-
-    offset = 0;
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
-    offset = writeTestRecord(&buf, offset, backend.root_wd, linux.IN.CREATE, 0, "f");
-    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_to_dir_mask, 7, "b");
-    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
-    try testing.expect(backend.queue.take().? == .rebuild);
-    backend.deinit();
-    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
-    try expectDrained(&backend);
-
-    const leaf_wd = backend.paths.get("a") orelse return error.TestUnexpectedResult;
-    try testing.expect(backend.handleSelfEvent(leaf_wd, linux.IN.MOVE_SELF) == .stop);
-    try testing.expect(backend.queue.take().? == .rebuild);
+    const Fault = enum { split, cookie, wrong_watch, interleaved, unmatched, none };
+    for (std.enums.values(Fault)) |fault| {
+        var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+        defer backend.deinit();
+        // Make the identity checks succeed so only the altered record can
+        // cause a rebuild. The final case is the unaltered positive control.
+        try root.rename("a", root, "dest", io);
+        const source = backend.paths.get(if (fault == .wrong_watch) "b" else "a").?;
+        const wd = backend.root_wd;
+        var buf: [256]u8 = undefined;
+        var n: usize = 0;
+        if (fault != .unmatched) {
+            n = writeTestRecord(&buf, n, wd, moved_from_dir_mask, 7, "a");
+            if (fault == .interleaved) n = writeTestRecord(&buf, n, wd, linux.IN.CREATE, 0, "f");
+            const cookie: u32 = if (fault == .cookie) 8 else 7;
+            n = writeTestRecord(&buf, n, wd, moved_to_dir_mask, cookie, "dest");
+        }
+        if (fault != .split) n = writeTestRecord(&buf, n, source, linux.IN.MOVE_SELF, 0, "");
+        const result = try backend.processBuffer(buf[0..n]);
+        if (fault == .none) {
+            try testing.expect(result == .ok);
+            try testing.expect(backend.queue.take().? == .changes);
+        } else {
+            try testing.expect(result == .stop);
+            try testing.expect(backend.queue.take().? == .rebuild);
+        }
+        try root.rename("dest", root, "a", io);
+    }
 }
 
 test "root self loss is terminal root_changed" {
@@ -1567,15 +1549,17 @@ test "malformed and overflow records latch rebuild" {
     try tmp.dir.createDir(io, "root", .default_dir);
     var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
     defer root.close(io);
+    {
+        var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+        defer backend.deinit();
+        try expectDrained(&backend);
+
+        var truncated: [8]u8 = @splat(0);
+        try testing.expect(try backend.processBuffer(&truncated) == .stop);
+        try testing.expect(backend.queue.take().? == .rebuild);
+    }
     var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
     defer backend.deinit();
-    try expectDrained(&backend);
-
-    var truncated: [8]u8 = @splat(0);
-    try testing.expect(try backend.processBuffer(&truncated) == .stop);
-    try testing.expect(backend.queue.take().? == .rebuild);
-    backend.deinit();
-    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
     try expectDrained(&backend);
 
     var overflow: [16]u8 = @splat(0);

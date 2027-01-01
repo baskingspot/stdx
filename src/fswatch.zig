@@ -304,7 +304,14 @@ test "a timed out wait can receive a later edit" {
     var watcher: Watcher = try .init(testing.allocator, io, path, .default);
     defer watcher.deinit();
     const short: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(10) } };
-    try testing.expectError(error.Timeout, watcher.waitTimeout(short));
+    // FSEvents can replay activity from just before init. Find a quiet interval.
+    for (0..16) |_| {
+        const batch = watcher.waitTimeout(short) catch |err| switch (err) {
+            error.Timeout => break,
+            else => return err,
+        };
+        if (batch == .root_changed or batch == .rebuild) return error.UnexpectedRootLoss;
+    } else return error.ExpectedTimeout;
     const Task = struct {
         fn write(dir: Io.Dir) !void {
             try testing.io.sleep(.fromMilliseconds(25), .awake);
@@ -323,4 +330,32 @@ test "a timed out wait can receive a later edit" {
         .rescan => continue,
         else => return error.UnexpectedRootLoss,
     };
+}
+
+test "a completed read survives a simultaneous timeout" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(path);
+    const Race = struct {
+        fn complete(
+            userdata: ?*anyopaque,
+            ops: *Io.Batch,
+            timeout: Io.Timeout,
+        ) Io.Batch.AwaitConcurrentError!void {
+            try testing.io.vtable.batchAwaitConcurrent(userdata, ops, timeout);
+            return error.Timeout;
+        }
+    };
+    var table = io.vtable.*;
+    table.batchAwaitConcurrent = Race.complete;
+    const controlled: Io = .{ .userdata = io.userdata, .vtable = &table };
+    var watcher: Watcher = try .init(testing.allocator, controlled, path, .default);
+    defer watcher.deinit();
+    try tmp.dir.writeFile(io, .{ .sub_path = "winner", .data = "x" });
+    try watcher.waitRead(.{ .clock = .awake, .raw = .fromSeconds(1) });
+    const batch = try watcher.next() orelse return error.LostRead;
+    try testing.expectEqualStrings("winner", batch.changes[0].path);
 }

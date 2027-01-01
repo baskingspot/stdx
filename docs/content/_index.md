@@ -1179,7 +1179,17 @@ Open `fswatch.Watcher` on an absolute path. Scan the tree after `init` returns. 
 {{ load_data(path="examples/fswatch.zig", format="plain") | trim_end }}
 ```
 
-Poll `readinessFd()` for readability between drains. Leave reads and close to the watcher. Check `checkRoot()` on timeouts and before you commit a scan. A path can point to a replacement directory while an open handle still refers to the original.
+If you own the event loop, poll `readinessFd()` for readability between drains. Leave reads and close to the watcher. Use a finite timeout. Call `checkRoot()` on timeouts and before you commit a scan.
+
+If your scanner keeps a directory open, call `matchesRoot(dir)` after each `init`. The path can change between the two opens. `checkRoot()` alone cannot detect that case. Neither check makes the scan atomic.
+
+## Cancel a watch task
+
+Give one task ownership of the watcher. Use `wait()` instead of a poll loop. It uses the `std.Io` from `init` and checks the root at least once per second while idle. For a shorter idle deadline, pass a `std.Io.Timeout` to `waitTimeout`. After `error.Timeout`, wait again or run a periodic scan.
+
+Cancel the task through `Future.cancel` or `Group.cancel`. Propagate `error.Canceled` and let `defer` close the watcher. Never call `deinit` from another task to interrupt a wait.
+
+`next` also checks for cancellation. Linux checks between directories and between reads of directory entries. A native syscall or callback already in progress can delay shutdown. The timeout limits the idle wait, not the time to register a subtree.
 
 ## Recover from loss
 
@@ -1192,7 +1202,7 @@ Poll `readinessFd()` for readability between drains. Leave reads and close to th
 
 On Linux, an inotify overflow can hide a new directory. A scan finds it but cannot install its missing watch. On macOS, a slow FSEvents client can lose a batch while the stream still covers the tree. A second loss during a scan requires another recovery pass.
 
-Linux needs `statx`, inotify and `/proc/self/fd`. Each directory uses one watch, including the root. `Options.default.max_dirs` caps the table at 65,536 directories. The kernel also enforces a per-user quota. A move out of a watched directory can require a rebuild even if the destination is in the same tree.
+Linux needs `statx`, inotify and `/proc/self/fd`. Each directory uses one watch, including the root. `Options.default.max_dirs` caps the table at 65,536 directories. The kernel also enforces a per-user quota. For an in-tree rename, the watcher can keep coverage and report both subtrees. A split event sequence or an uncertain identity requires a rebuild.
 
 On macOS, a serial dispatch queue receives FSEvents. The stream covers the tree recursively and ignores `max_dirs`. Both backends reserve two batches of up to `max_changes` hints and `max_bytes` path bytes each.
 
