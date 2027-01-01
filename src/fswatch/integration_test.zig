@@ -711,19 +711,26 @@ test "stalled consumer loses hints and keeps a second loss pending" {
     try fx.write("root/keep.txt", "keep");
 
     var options = fswatch.Options.default;
-    options.max_changes = 32;
+    // Force loss independently of callback grouping. Each burst path is
+    // longer than the byte budget, even in a one-record batch.
+    options.max_bytes = 32;
     var driver: Driver = try .start(gpa, io, fx.root_abs, options);
     defer driver.deinit();
 
     try fx.write("root/first.txt", "first");
     const held = try driver.waitChangesBatch();
-    try writeBurst(&fx, "root/stall", 96);
+    try writeBurst(&fx, "root/a-name-that-exceeds-the-first-batch-capacity", 1);
 
     var plan = ScanPlan.none;
     try testing.expectEqual(Outcome.ok, try driver.reconcile(held, &plan));
     const loss = try awaitLoss(&driver, watch_deadline_ms);
 
-    var hook: BurstHook = .{ .fx = &fx, .prefix = "root/second", .count = 96, .calls = 0 };
+    var hook: BurstHook = .{
+        .fx = &fx,
+        .prefix = "root/a-name-that-exceeds-the-second-batch-capacity",
+        .count = 1,
+        .calls = 0,
+    };
     var scan_plan: ScanPlan = .{
         .hook_path = "keep.txt",
         .hook = BurstHook.fire,

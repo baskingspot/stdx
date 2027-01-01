@@ -481,7 +481,9 @@ fn classifyEvent(
     if (relative.len == 0) {
         if (flags.item_removed or flags.item_renamed) {
             queue.lose(.root_changed);
-        } else {
+        } else if (!flags.item_created) {
+            // sinceNow can replay the creation of the root itself. A rescan
+            // here would discard the first child hint in that same callback.
             pushHint(queue, relative, .path);
         }
         return;
@@ -587,6 +589,7 @@ test classifyEvent {
         .{ .flags = 0x2 | 0x4, .path = "/", .expect = .rebuild },
         .{ .flags = 0x8, .path = "/", .expect = .rebuild },
         .{ .flags = 0x20, .path = "/root", .expect = .root_changed },
+        .{ .flags = 0x100 | 0x8000 | 0x20000, .path = "/root", .expect = .ignored },
         .{ .flags = 0x10, .path = "/", .expect = .ignored },
         .{ .flags = 0x40, .path = "/root/mnt", .expect = .rebuild },
         .{ .flags = 0x80, .path = "/root/mnt", .expect = .rebuild },
@@ -666,6 +669,13 @@ test classifyEvent {
         .max_bytes = 128,
     });
     defer queue.deinit();
+    // Replay the two records in an immediate post-start callback.
+    classifyEvent(&queue, aliases[0..], "/root", 0x28100);
+    classifyEvent(&queue, aliases[0..], "/root/written.txt", 0x19100);
+    const initial = queue.take() orelse return error.TestUnexpectedNull;
+    try testing.expect(initial == .changes);
+    try testing.expectEqualStrings("written.txt", initial.changes[0].path);
+
     classifyEvent(&queue, aliases[0..], "/root/a", 0x100 | 0x10000);
     classifyEvent(&queue, aliases[0..], "/", 0x2);
     switch (queue.take() orelse return error.TestUnexpectedNull) {

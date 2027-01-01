@@ -1196,6 +1196,8 @@ Linux needs `statx`, inotify and `/proc/self/fd`. Each directory uses one watch,
 
 On macOS, a serial dispatch queue receives FSEvents. The stream covers the tree recursively and ignores `max_dirs`. Both backends reserve two batches of up to `max_changes` hints and `max_bytes` path bytes each.
 
+A new FSEvents stream can replay changes from just before startup. Treat repeated hints as requests to check the current state. A removal flag alone cannot prove that a path is absent.
+
 Notifications cannot replace periodic audits. For example, Linux inotify can miss changes through memory maps. Root checks cannot prevent a rename after the check.
 
 # Logging transport
