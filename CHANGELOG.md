@@ -7,6 +7,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
+- `fswatch.Watcher` watches one directory tree on Linux or macOS. A batch identifies paths to check or signals that the caller must recover.
 - `hash.XxHash3_128`: one-shot XXH3-128 for digests that interoperate with libxxhash. `hash(seed, input)` takes an explicit seed, returns the low 64 bits in the low half, and matches `XXH3_128bits_withSeed` from xxHash 0.8.4 on every length route and on unaligned input.
 - `memchr`: exact byte search with `find`, `find2`, `find3`, `rfind`, `rfind2`, `rfind3`, and `count`. `find`, `find2`, `find3`, `rfind`, and `count` reuse `std.mem` or `stdx.mem`; `rfind2` and `rfind3` add compile-time vector reverse scans. A duplicate needle still returns the first or last matching offset.
 - `base64`: `Codec.encodeWriter` encodes through an `Io.Writer` in fixed-size chunks, so a large payload needs no destination buffer for the whole output. It uses the same vector kernel as `encode`.

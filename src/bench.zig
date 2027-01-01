@@ -3,6 +3,7 @@
 //! rows carry the module context through their names (`BenchmarkSwissSmall`,
 //! `BenchmarkBloomAdd`).
 
+const stdx = @import("stdx");
 const testingx = @import("testingx");
 
 const base32 = @import("base32_bench.zig");
@@ -18,6 +19,7 @@ const csv = @import("csv_bench.zig");
 const cuckoo = @import("cuckoo_bench.zig");
 const enums = @import("enums_bench.zig");
 const fmt = @import("fmt_bench.zig");
+const fswatch = @import("fswatch_bench.zig");
 const hash = @import("hash/bench.zig");
 const heap = @import("heap_bench.zig");
 const intern = @import("intern_bench.zig");
@@ -61,6 +63,7 @@ pub fn benchmarkMain(b: *testingx.B) !void {
     try b.addMod(cuckoo);
     try b.addMod(enums);
     try b.addMod(fmt);
+    if (stdx.fswatch != void) try b.addMod(fswatch);
     try b.addMod(hash);
     try b.addMod(heap);
     try b.addMod(intern);

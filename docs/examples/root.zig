@@ -5,6 +5,10 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
+const stdx = @import("stdx");
+
+const fswatch_example = @import("fswatch.zig");
+
 // log is Linux only, because its transport (`slot_ring`) is.
 const log_singleton_example = @import("log_singleton.zig");
 const log_structured_example = @import("log_structured.zig");
@@ -12,6 +16,7 @@ const log_structured_example = @import("log_structured.zig");
 // `void`. The import is lazy, so the file is not analyzed off Linux.
 const slot_ring_logging_example = @import("slot_ring_logging.zig");
 
+pub const fswatch = if (stdx.fswatch != void) fswatch_example else struct {};
 pub const base32_rfc4648 = @import("base32_rfc4648.zig");
 pub const base32_token = @import("base32_token.zig");
 pub const base64_codec = @import("base64_codec.zig");

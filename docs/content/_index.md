@@ -31,6 +31,7 @@ The same helpers kept showing up copy-pasted across projects: strict number pars
 - [Constant-time masks](#constant-time-masks): comparisons answer a mask instead of a bool, `ct.mask` and `ct.signMask` build one from a bit, `ct.select`, `ct.swap`, and `ct.selectBytes` move values without a conditional jump, and `ct.wipeNonZeroPrefix` erases a secret prefix without faulting untouched pages.
 - [Timekeeping](#timekeeping): clock reads with no `Io` value, a per-tick cached clock, wall time for log lines, Go-style duration text, and a log rate limiter.
 - [Timers](#timers): a caller-driven set of deadlines over `Io.Timestamp`, with callbacks, removal by handle, and period re-arm without drift.
+- [Filesystem changes](#filesystem-changes): `fswatch.Watcher` reports paths and subtrees to check again on Linux and macOS.
 - [Logging transport](#logging-transport): `slot_ring.Mpsc` moves log lines from worker threads to one consumer with non-blocking claims, and `log` layers structured JSON and logfmt logging, `Singleton`, a `std.log` hook, and a build-time synchronous mode for diagnostic builds over it.
 - [Logfmt](#logfmt): `logfmt.parse` reads one line of `key=value` pairs into caller-owned entries and reports the byte that does not fit. `logfmt.write` writes entries back as one line.
 - [Terminal color](#terminal-color): `term` writes ANSI-styled text through a `Palette` that carries one on/off flag. `resolve` and `Palette.detect` set the flag from the color choice, the terminal, and the `NO_COLOR`, `CLICOLOR_FORCE`, and `TERM` variables.
@@ -127,6 +128,7 @@ A module that extends a std namespace takes its name: `mem`, `fmt`, `net`, `posi
 | [`dotenv`](api/#stdx.dotenv)                                 | A `.env` parser for the strict grammar and the `.ruby` grammar direnv accepts: borrowed slices, expansion as a caller-supplied layer, and the line number when a line does not fit. |
 | [`enums`](api/#stdx.enums)                                   | Switch on a byte string: generate an open or closed enum from a list, or look up an existing enum.                                                                                  |
 | [`fmt`](api/#stdx.fmt)                                       | Strict parsing for integers and booleans (`atoi`, `parseBool`), and comptime hex decoding.                                                                                          |
+| [`fswatch`](api/#stdx.fswatch)                               | Recursive directory watches with a pollable descriptor on Linux and macOS.                                                                                                          |
 | [`hash`](api/#stdx.hash)                                     | `RapidHash`: rapidhash V3, plus std-style hash-map contexts. `XxHash3_128`: seeded one-shot XXH3-128 matching libxxhash. `crc32c`: CRC-32C, one-shot or continued.                  |
 | [`heap`](api/#stdx.heap)                                     | `SlabAllocator`, `SizeClassPool`, and the single-threaded `Bump` arena.                                                                                                             |
 | [`intern`](api/#stdx.intern)                                 | A string pool with stable `u32` ids. Names are copied into chunks, so an intern allocates only when a chunk fills.                                                                  |
@@ -1164,6 +1166,33 @@ The callback decides the next fire: return `.rearm` to keep the timer going, or 
 A callback is typed. Its first parameter is a pointer to the record that embeds the `Timer`. The wrapper recovers the record with `@fieldParentPtr`, so the record's field must be named `timer`. A `void` first parameter arms a bare timer. `Timer.disarm` is the ready-made callback for a timer whose fire is observed through `armed` and `next()`.
 
 The wrapper inlines the typed body into the erased callback, so a fire costs one function-pointer indirection. A callback that frees its own record must return `.disarm`.
+
+# Filesystem changes
+
+Move a directory with 20 files into a tree. The kernel can report just the directory name. A `.subtree` hint asks you to check everything under that name, including files absent from the notification.
+
+## Watch before the first scan
+
+Open `fswatch.Watcher` on an absolute path. Scan the tree after `init` returns. Call `next` until it returns `null`. Finish each batch before the next call invalidates its paths. This cache only needs to know when to reread one file.
+
+```zig
+{{ load_data(path="examples/fswatch.zig", format="plain") | trim_end }}
+```
+
+Poll `readinessFd()` for readability between drains. Leave reads and close to the watcher. Check `checkRoot()` on timeouts and before you commit a scan. A path can point to a replacement directory while an open handle still refers to the original.
+
+## Recover from loss
+
+| Batch           | Action                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `.changes`      | Check each entry against the filesystem. Reconcile the contents of each `.subtree` recursively.  |
+| `.rescan`       | Scan the entire root with this watcher active. If the scan fails, retry it before the next call. |
+| `.rebuild`      | Close the watcher. Start another watcher before the next full scan.                              |
+| `.root_changed` | Stop. Verify the root before you reopen it. Never interpret a missing root as an empty tree.     |
+
+On Linux, an inotify overflow can hide a new directory. A scan finds it but cannot install its missing watch. On macOS, a slow FSEvents client can lose a batch while the stream still covers the tree. A second loss during a scan requires another recovery pass.
+
+Notifications cannot replace periodic audits. For example, Linux inotify can miss changes through memory maps. Root checks cannot prevent a rename after the check.
 
 # Logging transport
 

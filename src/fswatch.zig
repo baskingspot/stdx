@@ -4,13 +4,17 @@
 //! Use periodic scans for changes outside the native notification contract.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const builtin = @import("builtin");
+
 const core = @import("fswatch/core.zig");
+const darwin_backend = @import("fswatch/darwin.zig");
+const linux_backend = @import("fswatch/linux.zig");
+
 const Backend = switch (builtin.os.tag) {
-    .linux => @import("fswatch/linux.zig").Backend,
-    .macos => @import("fswatch/darwin.zig").Backend,
+    .linux => linux_backend.Backend,
+    .macos => darwin_backend.Backend,
     else => @compileError("fswatch requires Linux or macOS"),
 };
 
@@ -32,10 +36,11 @@ pub const Watcher = struct {
     /// Copy the absolute path and open the root. A symlink at the root
     /// resolves to its target. A different target invalidates the binding.
     pub fn init(gpa: Allocator, io: Io, root: [:0]const u8, options: Options) !Watcher {
-        if (!std.fs.path.isAbsolute(root) or std.mem.findScalar(u8, root, 0) != null) return error.InvalidRoot;
+        if (!Io.Dir.path.isAbsolute(root)) return error.InvalidRoot;
+        if (std.mem.findScalar(u8, root, 0) != null) return error.InvalidRoot;
         const path = try gpa.dupeSentinel(u8, root, 0);
         errdefer gpa.free(path);
-        const dir = try Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
+        const dir: Io.Dir = try .openDirAbsolute(io, path, .{ .iterate = true });
         errdefer dir.close(io);
         const identity = identify(.{ .handle = dir.handle }) orelse return error.RootUnavailable;
         var backend = try Backend.init(gpa, io, dir, path, options);
