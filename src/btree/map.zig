@@ -1452,24 +1452,29 @@ pub fn AutoContext(comptime K: type) type {
             return math.order(a, b);
         }
 
+        // A partial high byte still participates in numeric order.
+        const bytes = (@bitSizeOf(K) + 7) / 8;
+
         /// The length of the key's encoding.
         pub fn encodedLen(_: Self, _: K) usize {
-            return @bitSizeOf(K) / 8;
+            return bytes;
         }
 
         pub fn inlineKey(_: Self, key: K, offset: usize) u64 {
-            const bytes = @bitSizeOf(K) / 8;
+            if (bytes == 0) return 0;
             if (offset >= bytes) return 0;
             const I = @Int(.unsigned, @bitSizeOf(K));
             var bits: I = @bitCast(key);
             if (@typeInfo(K).int.signedness == .signed) {
                 bits ^= @as(I, 1) << (@bitSizeOf(K) - 1);
             }
-            // The encoding is the integer's big-endian bytes, zero-padded
-            // past its end. Widened to 16 bytes and shifted, the window at
-            // `offset` is one shift pair, with no buffer in between.
-            const encoded: u128 = @as(u128, bits) << (8 * (16 - bytes));
-            return @truncate((encoded << @intCast(8 * offset)) >> 64);
+            // Take the next eight big-endian bytes, or pad the tail on the right.
+            const remaining = bytes - offset;
+            if (bytes > 8 and remaining >= 8) {
+                return @truncate(bits >> @intCast(8 * (remaining - 8)));
+            }
+            const tail: u64 = if (bytes > 8) @truncate(bits) else bits;
+            return tail << @intCast(8 * (8 - remaining));
         }
     };
 }
@@ -2243,4 +2248,21 @@ test "iterate from a key outside the range" {
     var inclusive = map.iteratorFrom("srv/\xf8\xec\xa8\x58\xcd\x63\x9b\x9c", true);
     const last = inclusive.next().?;
     try testing.expectEqualStrings("srv/\xf8\xec\xa8\x58\xcd\x63\x9b\x9c", last.key_ptr.*);
+}
+
+test "partial bytes retain the high bits of integer keys" {
+    inline for (.{ u1, i7, u12, i12, u24, u65, i129, u256 }) |T| {
+        const context: AutoContext(T) = .{};
+        const low = context.inlineKey(math.minInt(T), 0);
+        try testing.expect(low < context.inlineKey(math.maxInt(T), 0));
+    }
+    inline for (.{ u12, i12, u65, i129, u256 }) |T| {
+        var map: Auto(T, void) = .empty;
+        defer map.clearAndFree(testing.allocator);
+        const keys = [_]T{ math.minInt(T), 0xff, 0x100, math.maxInt(T) };
+        for (keys) |key| try map.put(testing.allocator, key, {});
+        var it = map.iterator();
+        for (keys) |key| try testing.expectEqual(key, it.next().?.key_ptr.*);
+        try map.checkInvariants();
+    }
 }

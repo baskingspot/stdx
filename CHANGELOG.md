@@ -29,8 +29,9 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Fixed
 
-- `swiss` clears tombstones in place to keep misses short as callers replace keys at a steady size.
+- `swiss` clears tombstones in place to keep misses short as callers replace keys at a steady size. Insertion can move entries even when the map has spare capacity.
 - `shell.expand.write` and `dotenv.parseExpanded` scan repeated unclosed `${` references in linear time.
+- `btree.Auto` keeps integer keys in numeric order even when the most significant byte is partial.
 - `btree` no longer retains removed keys or new keys from failed insertions.
 - `sort.radix` no longer writes past `items` when `scratch` is longer than `items`.
 
