@@ -40,9 +40,10 @@ pub fn radixAssumeCapacity(comptime T: type, items: []T, scratch: []T) void {
     assert(scratch_end <= items_start or items_end <= scratch_start);
 
     const info = @typeInfo(T).int;
+    if (info.bits == 0) return;
     const U = @Int(.unsigned, info.bits);
     const Shift = math.Log2Int(U);
-    const digit_bits: u16 = if (info.bits <= 16) 8 else 11;
+    const digit_bits: u16 = if (info.bits <= 16) @min(8, info.bits) else 11;
     const Digit = @Int(.unsigned, digit_bits);
     const passes = (info.bits + digit_bits - 1) / digit_bits;
     const sign_bit: U = if (info.signedness == .signed)
@@ -252,6 +253,17 @@ fn testRadix(comptime T: type) !void {
 test "radix sorts every integer width and sign" {
     inline for (.{ u8, u16, u32, u64, usize, i8, i16, i32, i64, isize }) |T| {
         try testRadix(T);
+    }
+}
+
+test "radix handles integers narrower than a byte" {
+    inline for (.{ u0, u1, i1, u4, i4, u7, i7 }) |T| {
+        const low = math.minInt(T);
+        const high = math.maxInt(T);
+        var items = [_]T{ high, low, high, low };
+        var scratch: [items.len]T = undefined;
+        try radix(T, &items, &scratch);
+        try testing.expectEqualSlices(T, &.{ low, low, high, high }, &items);
     }
 }
 
