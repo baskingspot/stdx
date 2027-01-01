@@ -408,12 +408,12 @@ const corpus: [corpus_len]u8 = blk: {
 fn expectKernels(expected: u32, bytes: []const u8) !void {
     try testing.expectEqual(expected, hash(bytes));
     try testing.expectEqual(expected, kernelDigest(table, bytes));
-    if (comptime builtin.cpu.arch == .aarch64) {
+    if (builtin.cpu.arch == .aarch64) {
         if (comptime Target.aarch64.featureSetHas(builtin.cpu.features, .crc)) {
             try testing.expectEqual(expected, kernelDigest(aarch64, bytes));
         }
     }
-    if (comptime builtin.cpu.arch == .x86_64) {
+    if (builtin.cpu.arch == .x86_64) {
         if (comptime Target.x86.featureSetHas(builtin.cpu.features, .crc32)) {
             try testing.expectEqual(expected, kernelDigest(x86_64, bytes));
         }

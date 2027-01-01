@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const csv = @import("stdx").csv;
 
@@ -14,14 +15,14 @@ test "read records one at a time" {
     while (try reader.next()) |record| {
         count += 1;
         // The slices are valid until the next call to `next`.
-        try std.testing.expectEqual(@as(usize, 2), record.len);
+        try testing.expectEqual(@as(usize, 2), record.len);
         if (count == 1) {
-            try std.testing.expectEqualStrings("a", record[0].bytes);
-            try std.testing.expectEqualStrings("b", record[1].bytes);
+            try testing.expectEqualStrings("a", record[0].bytes);
+            try testing.expectEqualStrings("b", record[1].bytes);
         } else {
-            try std.testing.expectEqualStrings("c\nd", record[0].bytes);
-            try std.testing.expectEqualStrings("e", record[1].bytes);
+            try testing.expectEqualStrings("c\nd", record[0].bytes);
+            try testing.expectEqualStrings("e", record[1].bytes);
         }
     }
-    try std.testing.expectEqual(@as(usize, 2), count);
+    try testing.expectEqual(@as(usize, 2), count);
 }

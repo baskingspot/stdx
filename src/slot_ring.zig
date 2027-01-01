@@ -118,7 +118,8 @@
 const std = @import("std");
 const atomic = std.atomic;
 const assert = std.debug.assert;
-const comptimePrint = std.fmt.comptimePrint;
+const fmt = std.fmt;
+const comptimePrint = fmt.comptimePrint;
 const heap = std.heap;
 const Io = std.Io;
 const math = std.math;
@@ -950,7 +951,7 @@ fn modelMessage(pos: u64, len: usize, buf: []u8) []const u8 {
 /// message, the full payload, or a length that still holds the position
 /// prefix. Short and maximum-length messages stay common.
 fn modelLen(pos: u64, byte: u8, payload_size: usize) usize {
-    const prefix = std.fmt.count("p{d}m{d}", .{ pos, modelFill(pos) });
+    const prefix = fmt.count("p{d}m{d}", .{ pos, modelFill(pos) });
     return switch (byte % 16) {
         0 => 1,
         1 => payload_size,
@@ -1292,7 +1293,7 @@ fn hammerFill(id: usize, i: usize) u8 {
 /// byte. `len` must hold the prefix.
 fn hammerMessage(id: usize, i: usize, pos: u64, len: usize, buf: []u8) []const u8 {
     const fill = hammerFill(id, i);
-    var stream = Io.Writer.fixed(buf);
+    var stream: Io.Writer = .fixed(buf);
     stream.print("p{d}m{d}l{d}s{d}!", .{ id, i, len, pos }) catch unreachable;
     if (stream.end > len) @panic("hammer message prefix overflows the chosen length");
     @memset(buf[stream.end..len], fill);
@@ -1314,13 +1315,13 @@ fn expectHammerPayload(msg: []const u8, num_producers: usize, per_producer: usiz
         @panic("hammer payload is torn: no position");
     const bang = mem.findScalarPos(u8, msg, s + 1, '!') orelse
         @panic("hammer payload is torn: no terminator");
-    const id = std.fmt.parseInt(usize, msg[1..m], 10) catch
+    const id = fmt.parseInt(usize, msg[1..m], 10) catch
         @panic("hammer payload is torn: producer id");
-    const i = std.fmt.parseInt(usize, msg[m + 1 .. l], 10) catch
+    const i = fmt.parseInt(usize, msg[m + 1 .. l], 10) catch
         @panic("hammer payload is torn: message index");
-    const len = std.fmt.parseInt(usize, msg[l + 1 .. s], 10) catch
+    const len = fmt.parseInt(usize, msg[l + 1 .. s], 10) catch
         @panic("hammer payload is torn: length");
-    const pos = std.fmt.parseInt(u64, msg[s + 1 .. bang], 10) catch
+    const pos = fmt.parseInt(u64, msg[s + 1 .. bang], 10) catch
         @panic("hammer payload is torn: position");
     if (id >= num_producers or i >= per_producer) {
         @panic("hammer payload is torn: identity out of range");
@@ -1980,9 +1981,9 @@ test "contended claims keep payloads distinct" {
                 const msg = self.ring.read(read_pos).?;
                 const m = mem.findScalar(u8, msg.payload, 'm') orelse
                     @panic("malformed message");
-                const id = std.fmt.parseInt(usize, msg.payload[1..m], 10) catch
+                const id = fmt.parseInt(usize, msg.payload[1..m], 10) catch
                     @panic("malformed producer id");
-                const i = std.fmt.parseInt(usize, msg.payload[m + 1 ..], 10) catch
+                const i = fmt.parseInt(usize, msg.payload[m + 1 ..], 10) catch
                     @panic("malformed message index");
                 if (self.seen[id][i]) self.duplicates.* += 1;
                 self.seen[id][i] = true;
@@ -2352,8 +2353,8 @@ test "drop_oldest: contended claims keep payloads distinct" {
 
         fn parse(payload: []const u8) ?Parsed {
             const m = mem.findScalar(u8, payload, 'm') orelse return null;
-            const id = std.fmt.parseInt(usize, payload[1..m], 10) catch return null;
-            const i = std.fmt.parseInt(usize, payload[m + 1 ..], 10) catch return null;
+            const id = fmt.parseInt(usize, payload[1..m], 10) catch return null;
+            const i = fmt.parseInt(usize, payload[m + 1 ..], 10) catch return null;
             if (id >= num_producers or i >= per_producer) return null;
             return .{ .id = id, .i = i };
         }

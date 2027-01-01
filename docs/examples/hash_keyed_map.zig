@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const stdx = @import("stdx");
 const bounded_array_hash_map = stdx.bounded_array_hash_map;
@@ -16,13 +17,13 @@ fn record(counts: *Counts, route: []const u8) !u32 {
 }
 
 test "one seed and one input give one hash" {
-    try std.testing.expectEqual(rapidhash.hash(0, "GET /health"), rapidhash.hash(0, "GET /health"));
-    try std.testing.expect(rapidhash.hash(7, "GET /health") != rapidhash.hash(0, "GET /health"));
+    try testing.expectEqual(rapidhash.hash(0, "GET /health"), rapidhash.hash(0, "GET /health"));
+    try testing.expect(rapidhash.hash(7, "GET /health") != rapidhash.hash(0, "GET /health"));
 }
 
 test "string keys hash with rapidhash" {
     var counts: Counts = .init;
-    try std.testing.expectEqual(1, try record(&counts, "GET /health"));
-    try std.testing.expectEqual(2, try record(&counts, "GET /health"));
-    try std.testing.expectEqual(1, try record(&counts, "POST /jobs"));
+    try testing.expectEqual(1, try record(&counts, "GET /health"));
+    try testing.expectEqual(2, try record(&counts, "GET /health"));
+    try testing.expectEqual(1, try record(&counts, "POST /jobs"));
 }

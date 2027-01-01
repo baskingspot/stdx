@@ -302,7 +302,7 @@ pub fn Pool(
     comptime prev_field: []const u8,
     comptime next_field: []const u8,
 ) type {
-    comptime validate(Entry, prev_field, next_field);
+    validate(Entry, prev_field, next_field);
     const core = Core(Entry, prev_field, next_field);
 
     return struct {
@@ -428,7 +428,7 @@ pub fn Array(
     comptime next_field: []const u8,
     comptime max_entries: comptime_int,
 ) type {
-    comptime validate(Entry, prev_field, next_field);
+    validate(Entry, prev_field, next_field);
     const core = Core(Entry, prev_field, next_field);
 
     return struct {

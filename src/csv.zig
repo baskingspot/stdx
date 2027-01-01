@@ -881,11 +881,7 @@ fn parseError(
     const result = parse(source, fields, records, scratch, .{
         .diagnostics = diagnostics,
     });
-    if (result) |_| {
-        return null;
-    } else |problem| {
-        return problem;
-    }
+    return if (result) |_| null else |problem| problem;
 }
 
 fn readerError(
@@ -898,11 +894,7 @@ fn readerError(
         .diagnostics = diagnostics,
     });
     const result = reader.next();
-    if (result) |_| {
-        return null;
-    } else |problem| {
-        return problem;
-    }
+    return if (result) |_| null else |problem| problem;
 }
 
 test "diagnostics" {

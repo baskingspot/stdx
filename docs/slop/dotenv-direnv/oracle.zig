@@ -120,7 +120,7 @@ fn runCase(line: []const u8) !void {
 
 fn writeError(name: []const u8) void {
     var out: [128]u8 = undefined;
-    const rendered = std.fmt.bufPrint(&out, "E {s}\n--\n", .{name}) catch unreachable;
+    const rendered = mem.print(&out, "E {s}\n--\n", .{name}) catch unreachable;
     writeAll(rendered);
 }
 

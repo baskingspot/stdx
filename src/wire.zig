@@ -1142,7 +1142,7 @@ test "read LEB128" {
         const max = math.maxInt(U);
         for ([_]U{ 0, 1, max / 2, max - 1, max }) |value| {
             var io_storage: [leb128MaxBytes(U)]u8 = undefined;
-            var io_writer = Io.Writer.fixed(&io_storage);
+            var io_writer: Io.Writer = .fixed(&io_storage);
             try io_writer.writeLeb128(value);
 
             var r: Big = .init(Io.Writer.buffered(&io_writer));
@@ -1152,7 +1152,7 @@ test "read LEB128" {
             var wire_storage: [leb128MaxBytes(U)]u8 = undefined;
             var w: Writer(.big) = .init(&wire_storage);
             try w.appendLeb128(U, value);
-            var io_reader = Io.Reader.fixed(w.constBuffered());
+            var io_reader: Io.Reader = .fixed(w.constBuffered());
             try testing.expectEqual(value, try io_reader.takeLeb128(U));
         }
     }
@@ -1162,13 +1162,13 @@ test "read LEB128" {
         const max = math.maxInt(I);
         for ([_]I{ 0, 1, -1, -2, min, min + 1, max - 1, max }) |value| {
             var io_storage: [leb128MaxBytes(I)]u8 = undefined;
-            var io_writer = Io.Writer.fixed(&io_storage);
+            var io_writer: Io.Writer = .fixed(&io_storage);
             try io_writer.writeLeb128(value);
 
             var r: Big = .init(Io.Writer.buffered(&io_writer));
             try testing.expectEqual(value, try r.readLeb128(I));
 
-            var io_reader = Io.Reader.fixed(Io.Writer.buffered(&io_writer));
+            var io_reader: Io.Reader = .fixed(Io.Writer.buffered(&io_writer));
             var wire_storage: [leb128MaxBytes(I)]u8 = undefined;
             var w: Writer(.big) = .init(&wire_storage);
             try w.appendLeb128(I, value);
@@ -1225,7 +1225,7 @@ test "read LEB128" {
 /// A LEB128 decode that disagrees with `std.Io.Reader.takeLeb128` is a bug,
 /// including on bytes neither encoder produces and on the error kind.
 fn expectLeb128MatchesStd(comptime T: type, bytes: []const u8) !void {
-    var io = Io.Reader.fixed(bytes);
+    var io: Io.Reader = .fixed(bytes);
     var reader: Reader(.big) = .init(bytes);
 
     if (io.takeLeb128(T)) |want| {
@@ -1333,7 +1333,7 @@ test "append endian elements" {
 
     // std writes the same bytes.
     var io_storage: [16]u8 = undefined;
-    var io_writer = Io.Writer.fixed(&io_storage);
+    var io_writer: Io.Writer = .fixed(&io_storage);
     try io_writer.writeSliceEndian(u32, &values, .big);
     try testing.expectEqualSlices(u8, Io.Writer.buffered(&io_writer), writer.constBuffered());
 
@@ -1378,7 +1378,7 @@ test "read endian elements" {
     try testing.expectEqual(hand.end, reader.end);
 
     // std reads the same values.
-    var io_reader = Io.Reader.fixed(&bytes);
+    var io_reader: Io.Reader = .fixed(&bytes);
     var io_values: [2]u32 = undefined;
     try io_reader.readSliceEndian(u32, &io_values, .big);
     try testing.expectEqualSlices(u32, &values, &io_values);
@@ -1431,7 +1431,7 @@ test "read LEB128 matches std on malformed input" {
     const random = prng.random();
 
     inline for (.{ u8, u16, u24, u32, u48, u64, u128, i8, i16, i24, i32, i48, i64, i128 }) |T| {
-        const limit = comptime leb128MaxBytes(T) + 2;
+        const limit = leb128MaxBytes(T) + 2;
         var buffer: [limit]u8 = undefined;
         for (0..limit + 1) |len| {
             for (0..120) |_| {

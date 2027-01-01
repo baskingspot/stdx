@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const SlabAllocator = @import("stdx").heap.SlabAllocator;
 
@@ -11,13 +12,13 @@ const Slab = SlabAllocator(.{ .size_classes = &.{
 } });
 
 test "a record comes from its size class" {
-    var slab: Slab = try .init(std.testing.allocator);
-    defer slab.deinit(std.testing.allocator);
+    var slab: Slab = try .init(testing.allocator);
+    defer slab.deinit(testing.allocator);
 
-    const record = slab.alloc(std.testing.allocator, 96);
+    const record = slab.alloc(testing.allocator, 96);
     @memset(record[0..96], 0);
-    slab.free(std.testing.allocator, record, 96);
+    slab.free(testing.allocator, record, 96);
 
     // The type retains no gpa, so the same one goes to every call.
-    try std.testing.expect(slab.queryCapacity(std.testing.allocator) >= 128 * 16);
+    try testing.expect(slab.queryCapacity(testing.allocator) >= 128 * 16);
 }

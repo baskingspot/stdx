@@ -248,7 +248,7 @@ fn quoteInto(comptime style: Style, sink: anytype, bytes: []const u8) Io.Writer.
 /// bare byte copies, which is the test for a value that needs no quote.
 fn findCopyEnd(comptime style: Style, bytes: []const u8, comptime escape_only: bool) usize {
     var i: usize = 0;
-    if (comptime simd_width) |width| {
+    if (simd_width) |width| {
         while (i + width <= bytes.len) : (i += width) {
             const chunk: Chunk = bytes[i..][0..width].*;
             const copies = if (escape_only) isCopyVec(style, chunk) else isBareVec(style, chunk);
@@ -265,7 +265,7 @@ fn findCopyEnd(comptime style: Style, bytes: []const u8, comptime escape_only: b
 }
 
 fn isCopyVec(comptime style: Style, chunk: Chunk) bool {
-    if (comptime simd_width == null) unreachable;
+    if (simd_width == null) unreachable;
     return switch (style.escapes) {
         .quote_only => @reduce(.And, chunk != @as(Chunk, @splat('\''))),
         .controls_quote_backslash => @reduce(.And, (chunk >= @as(Chunk, @splat(0x20))) &
@@ -276,7 +276,7 @@ fn isCopyVec(comptime style: Style, chunk: Chunk) bool {
 }
 
 fn isBareVec(comptime style: Style, chunk: Chunk) bool {
-    if (comptime simd_width == null) unreachable;
+    if (simd_width == null) unreachable;
     return switch (style.bare) {
         .posix => @reduce(.And, inRange(chunk, '0', '9') |
             inRange(chunk, 'A', 'Z') |

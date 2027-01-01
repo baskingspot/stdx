@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const csv = @import("stdx").csv;
 
@@ -26,10 +27,10 @@ test "parse a CSV file" {
         return error.BadCsv;
     };
 
-    try std.testing.expectEqual(@as(usize, 2), doc.records.len);
-    try std.testing.expectEqualStrings("name", doc.records[0].fields[0].bytes);
-    try std.testing.expectEqualStrings("note", doc.records[0].fields[1].bytes);
-    try std.testing.expectEqualStrings("Smith, Ada", doc.records[1].fields[0].bytes);
-    try std.testing.expectEqualStrings("likes \"quotes\"", doc.records[1].fields[1].bytes);
-    try std.testing.expectEqual(csv.Quote.quoted, doc.records[1].fields[1].quote);
+    try testing.expectEqual(@as(usize, 2), doc.records.len);
+    try testing.expectEqualStrings("name", doc.records[0].fields[0].bytes);
+    try testing.expectEqualStrings("note", doc.records[0].fields[1].bytes);
+    try testing.expectEqualStrings("Smith, Ada", doc.records[1].fields[0].bytes);
+    try testing.expectEqualStrings("likes \"quotes\"", doc.records[1].fields[1].bytes);
+    try testing.expectEqual(csv.Quote.quoted, doc.records[1].fields[1].quote);
 }

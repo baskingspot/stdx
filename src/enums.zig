@@ -49,7 +49,7 @@ const testing = std.testing;
 /// name. `match` returns the tag, or `miss` when the value is not one of
 /// them.
 pub fn Open(comptime names: anytype) type {
-    comptime validate(names);
+    validate(names);
 
     return struct {
         /// The generated enum: one tag per name, plus the unnamed miss value.

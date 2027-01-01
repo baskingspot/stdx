@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const enums = @import("stdx").enums;
 
@@ -19,9 +20,9 @@ test "open: else is the miss" {
         .statement => .statement,
         else => .unknown,
     };
-    try std.testing.expectEqual(PoolMode.session, mode);
-    try std.testing.expectEqual(OpenModes.miss, OpenModes.match("sessions"));
-    try std.testing.expect(OpenModes.has("statement"));
+    try testing.expectEqual(PoolMode.session, mode);
+    try testing.expectEqual(OpenModes.miss, OpenModes.match("sessions"));
+    try testing.expect(OpenModes.has("statement"));
 }
 
 test "closed: every tag has an arm" {
@@ -31,7 +32,7 @@ test "closed: every tag has an arm" {
         .statement => .statement,
         .other => .unknown,
     };
-    try std.testing.expectEqual(PoolMode.unknown, mode);
+    try testing.expectEqual(PoolMode.unknown, mode);
 }
 
 const Headers = enums.Open(.{ "content-type", "content-length" });
@@ -42,15 +43,15 @@ test "a tag can be any byte string" {
         .@"content-length" => false,
         else => false,
     };
-    try std.testing.expect(hit);
+    try testing.expect(hit);
 }
 
 test "an existing enum" {
-    try std.testing.expectEqual(
+    try testing.expectEqual(
         PoolMode.statement,
         enums.stringToEnum(PoolMode, "statement").?,
     );
-    try std.testing.expectEqual(
+    try testing.expectEqual(
         @as(?PoolMode, null),
         enums.stringToEnum(PoolMode, "statementz"),
     );

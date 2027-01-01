@@ -391,7 +391,7 @@ pub fn Logger(comptime options: Options) type {
                     // A full ring of undrained entries: this one drops, and
                     // the count closes the total with `head`.
                     _ = self.dropped_count.fetchAdd(1, .monotonic);
-                    if (comptime level == .panic) @panic(msg);
+                    if (level == .panic) @panic(msg);
                     return;
                 };
                 var w = lease.writer();
@@ -417,7 +417,7 @@ pub fn Logger(comptime options: Options) type {
                 lease.commit(&self.ring, @intCast(w.end));
             }
 
-            if (comptime level == .panic) @panic(msg);
+            if (level == .panic) @panic(msg);
         }
 
         /// The `.sync` producer: serialize one entry and its trailing
@@ -666,26 +666,26 @@ pub fn Singleton(comptime options: Options) type {
         /// Initialize the global instance. Call once before logging or
         /// spawning threads.
         pub fn init(gpa: Allocator, io: Io, num_slots: usize, config: Config) !void {
-            if (comptime tracks_init) {
+            if (tracks_init) {
                 if (initialized) {
                     @panic("stdx.log.Singleton.init called twice without deinit");
                 }
             }
             try instance.init(gpa, io, num_slots, config);
-            if (comptime tracks_init) initialized = true;
+            if (tracks_init) initialized = true;
         }
 
         /// Tear the global instance down. Call only after every
         /// producer thread has joined.
         pub fn deinit(gpa: Allocator) void {
             requireInit("deinit");
-            if (comptime tracks_init) initialized = false;
-            if (comptime builtin.is_test) test_level.store(.info, .monotonic);
+            if (tracks_init) initialized = false;
+            if (builtin.is_test) test_level.store(.info, .monotonic);
             instance.deinit(gpa);
         }
 
         inline fn requireInit(comptime caller: []const u8) void {
-            if (comptime tracks_init) {
+            if (tracks_init) {
                 if (!initialized) {
                     @panic("stdx.log.Singleton." ++ caller ++
                         " called before init(); call init() before logging or spawning threads");
@@ -762,7 +762,7 @@ pub fn Singleton(comptime options: Options) type {
             args: anytype,
         ) void {
             if (comptime level == .trace and !options.trace) return;
-            if (comptime builtin.is_test) {
+            if (builtin.is_test) {
                 if (!initialized) {
                     if (@backingInt(level) > @backingInt(test_level.load(.monotonic))) return;
                     var scratch: [Log.payload_size]u8 = undefined;
@@ -777,7 +777,7 @@ pub fn Singleton(comptime options: Options) type {
                         args,
                         &w,
                     ) catch {}; // ziglint-ignore: Z026
-                    if (comptime level == .panic) @panic(msg);
+                    if (level == .panic) @panic(msg);
                     return;
                 }
             } else {
@@ -806,7 +806,7 @@ pub fn Singleton(comptime options: Options) type {
                 .debug => .debug,
             };
 
-            if (comptime builtin.is_test) {
+            if (builtin.is_test) {
                 if (!initialized) {
                     if (@backingInt(mapped) > @backingInt(test_level.load(.monotonic))) return;
                     var msg_buf: [512]u8 = undefined;
@@ -856,7 +856,7 @@ pub fn Singleton(comptime options: Options) type {
         }
 
         pub fn setLevel(level: Level) void {
-            if (comptime builtin.is_test) {
+            if (builtin.is_test) {
                 if (!initialized) {
                     test_level.store(level, .monotonic);
                     return;
@@ -868,7 +868,7 @@ pub fn Singleton(comptime options: Options) type {
         }
 
         pub fn getLevel() Level {
-            if (comptime builtin.is_test) {
+            if (builtin.is_test) {
                 if (!initialized) return test_level.load(.monotonic);
             } else {
                 requireInit("getLevel");
@@ -877,7 +877,7 @@ pub fn Singleton(comptime options: Options) type {
         }
 
         pub fn dropped() u64 {
-            if (comptime builtin.is_test) {
+            if (builtin.is_test) {
                 if (!initialized) return 0;
             } else {
                 requireInit("dropped");
@@ -1032,11 +1032,11 @@ fn serializeJson(
     try w.writeAll("{\"time\":");
     try writeDecimal(w, timestampToMillis(ts));
     if (thread_id) |tid| {
-        try w.writeAll(comptime level_and_scope ++ ",\"tid\":");
+        try w.writeAll(level_and_scope ++ ",\"tid\":");
         try writeDecimal(w, tid);
         try w.writeAll(",\"message\":");
     } else {
-        try w.writeAll(comptime level_and_scope ++ ",\"message\":");
+        try w.writeAll(level_and_scope ++ ",\"message\":");
     }
     try jsonx.writeString(w, msg);
 
@@ -1107,7 +1107,7 @@ inline fn timestampToMillis(ts: Io.Timestamp) i64 {
 fn writeJsonEnum(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
     const T = @TypeOf(value);
     const info = @typeInfo(T).@"enum";
-    if (comptime info.mode == .exhaustive) {
+    if (info.mode == .exhaustive) {
         const tag = @tagName(value);
         if (comptime enumTagsPlain(T)) {
             if (w.buffer.len - w.end >= tag.len + 2) {
@@ -1144,7 +1144,7 @@ fn writeDecimal(w: *Io.Writer, value: anytype) Io.Writer.Error!void {
         return;
     }
     const info = @typeInfo(T).int;
-    const min_bits = comptime @max(info.bits, 8);
+    const min_bits = @max(info.bits, 8);
     const U = @Int(.unsigned, min_bits);
     var a: U = @abs(value);
     // 40 bytes covers i128 (-170141183460469231731687303715884105728).

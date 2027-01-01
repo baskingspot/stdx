@@ -376,7 +376,7 @@ pub fn valueBarrier(x: anytype) @TypeOf(x) {
         }
     }
     if (@inComptime()) return x;
-    if (comptime @typeInfo(T) == .vector) {
+    if (@typeInfo(T) == .vector) {
         const U = @Int(.unsigned, @bitSizeOf(T));
         return @bitCast(valueBarrier(@as(U, @bitCast(x))));
     }

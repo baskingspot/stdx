@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const static_map = @import("stdx").static_map;
 
@@ -11,13 +12,13 @@ const Opcode = static_map.Auto(u8, []const u8, .{
 });
 
 test "lookup in a comptime table" {
-    try std.testing.expectEqualStrings("halt", Opcode.get(0xff).?);
-    try std.testing.expectEqual(null, Opcode.get(0x03));
-    try std.testing.expect(Opcode.has(0x02));
-    try std.testing.expectEqual(3, Opcode.count);
+    try testing.expectEqualStrings("halt", Opcode.get(0xff).?);
+    try testing.expectEqual(null, Opcode.get(0x03));
+    try testing.expect(Opcode.has(0x02));
+    try testing.expectEqual(3, Opcode.count);
 }
 
 // The keys and values keep the order of the literal.
 test "iteration follows the literal" {
-    try std.testing.expectEqualSlices(u8, &.{ 0x01, 0x02, 0xff }, Opcode.keys);
+    try testing.expectEqualSlices(u8, &.{ 0x01, 0x02, 0xff }, Opcode.keys);
 }

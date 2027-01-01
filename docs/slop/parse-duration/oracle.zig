@@ -5,6 +5,7 @@
 //! A dev tool only; not part of the package.
 
 const std = @import("std");
+const mem = std.mem;
 const posix = std.posix;
 
 const Duration = @import("duration");
@@ -22,14 +23,17 @@ pub fn main() !void {
     var out: [128]u8 = undefined;
     var start: usize = 0;
     while (start < length) {
-        const end = std.mem.indexOfScalarPos(u8, input[0..length], start, '\n') orelse length;
+        const end = mem.findScalarPos(u8, input[0..length], start, '\n') orelse length;
         const line = input[start..end];
-        const text = if (line.len != 0 and line[line.len - 1] == '\r') line[0 .. line.len - 1] else line;
+        const text = if (line.len != 0 and line[line.len - 1] == '\r')
+            line[0 .. line.len - 1]
+        else
+            line;
         const parsed = Duration.parse(text);
         const rendered = if (parsed) |duration|
-            std.fmt.bufPrint(&out, "OK {d}\n", .{duration.nanoseconds}) catch unreachable
+            mem.print(&out, "OK {d}\n", .{duration.nanoseconds}) catch unreachable
         else |err|
-            std.fmt.bufPrint(&out, "ERR {s}\n", .{@errorName(err)}) catch unreachable;
+            mem.print(&out, "ERR {s}\n", .{@errorName(err)}) catch unreachable;
         writeAll(rendered);
         start = end + 1;
     }

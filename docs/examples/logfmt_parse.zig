@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const logfmt = @import("stdx").logfmt;
 
@@ -34,14 +35,14 @@ test "parse a logfmt line" {
 
     // `get` returns the last entry for a key. A bare key is present with a
     // null value, and an absent key returns null.
-    try std.testing.expectEqualStrings("info", doc.get("level").?.value.?);
-    try std.testing.expectEqualStrings("connection accepted", doc.get("msg").?.value.?);
-    try std.testing.expectEqualStrings("/health /ready", doc.get("paths").?.value.?);
-    try std.testing.expect(doc.get("active").?.value == null);
-    try std.testing.expect(doc.get("missing") == null);
+    try testing.expectEqualStrings("info", doc.get("level").?.value.?);
+    try testing.expectEqualStrings("connection accepted", doc.get("msg").?.value.?);
+    try testing.expectEqualStrings("/health /ready", doc.get("paths").?.value.?);
+    try testing.expect(doc.get("active").?.value == null);
+    try testing.expect(doc.get("missing") == null);
 
     // Every entry is a slice of the source or of the scratch buffer.
-    try std.testing.expectEqual(@as(usize, 5), doc.entries.len);
+    try testing.expectEqual(@as(usize, 5), doc.entries.len);
 }
 
 // A line that does not fit the grammar reports the byte that stopped it.
@@ -52,21 +53,21 @@ test "report the byte that does not fit" {
     var scratch: [source.len]u8 = undefined;
     var diagnostics: logfmt.Diagnostics = undefined;
 
-    try std.testing.expectError(
+    try testing.expectError(
         logfmt.Error.UnterminatedQuote,
         logfmt.parse(source, &entries, &scratch, .{ .diagnostics = &diagnostics }),
     );
 
     // The offset points into the original bytes, and the line and column
     // count them.
-    try std.testing.expectEqual(@as(u8, '"'), source[diagnostics.offset]);
-    try std.testing.expectEqual(@as(u32, 1), diagnostics.line);
-    try std.testing.expectEqual(@as(u32, 16), diagnostics.column);
+    try testing.expectEqual(@as(u8, '"'), source[diagnostics.offset]);
+    try testing.expectEqual(@as(u32, 1), diagnostics.line);
+    try testing.expectEqual(@as(u32, 16), diagnostics.column);
 
     // `lineText` returns the offending line, and `message` names the problem.
-    try std.testing.expectEqualStrings(
+    try testing.expectEqualStrings(
         "level=info msg=\"open",
         logfmt.lineText(source, diagnostics.line),
     );
-    try std.testing.expectEqualStrings("unterminated quote", diagnostics.message());
+    try testing.expectEqualStrings("unterminated quote", diagnostics.message());
 }

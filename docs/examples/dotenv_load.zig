@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const dotenv = @import("stdx").dotenv;
 
@@ -35,13 +36,13 @@ test "read a configuration file" {
     };
 
     // `get` returns the last assignment, so a duplicate key is not an error.
-    try std.testing.expectEqualStrings("8080", doc.get("PORT").?);
-    try std.testing.expectEqualStrings("127.0.0.1", doc.get("HOST").?);
-    try std.testing.expectEqualStrings("hello\nworld", doc.get("GREETING").?);
-    try std.testing.expect(doc.get("MISSING") == null);
+    try testing.expectEqualStrings("8080", doc.get("PORT").?);
+    try testing.expectEqualStrings("127.0.0.1", doc.get("HOST").?);
+    try testing.expectEqualStrings("hello\nworld", doc.get("GREETING").?);
+    try testing.expect(doc.get("MISSING") == null);
 
     // Nothing is copied and nothing needs freeing: the entries point into the
     // caller's bytes.
-    try std.testing.expectEqual(@as(usize, 3), doc.entries.len);
-    try std.testing.expectEqual(@as(u32, 2), doc.entries[0].line);
+    try testing.expectEqual(@as(usize, 3), doc.entries.len);
+    try testing.expectEqual(@as(u32, 2), doc.entries[0].line);
 }

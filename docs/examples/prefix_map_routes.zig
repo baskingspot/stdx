@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const prefix_map = @import("stdx").prefix_map;
 
@@ -10,12 +11,12 @@ const routes: prefix_map.Map(u8) = .initComptime(.{
 });
 
 test "exact and longest-prefix lookups" {
-    try std.testing.expectEqual(@as(?u8, 2), routes.get("api/v1/"));
-    try std.testing.expectEqual(@as(?u8, null), routes.get("api/v1/users/42"));
-    try std.testing.expectEqual(@as(?u8, 2), routes.getLongestPrefix("api/v1/users/42"));
-    try std.testing.expectEqual(@as(?u8, 1), routes.getLongestPrefix("api/v2/"));
-    try std.testing.expectEqual(@as(?u8, 3), routes.getLongestPrefix("static/app.js"));
-    try std.testing.expectEqual(@as(usize, 3), routes.count());
+    try testing.expectEqual(@as(?u8, 2), routes.get("api/v1/"));
+    try testing.expectEqual(@as(?u8, null), routes.get("api/v1/users/42"));
+    try testing.expectEqual(@as(?u8, 2), routes.getLongestPrefix("api/v1/users/42"));
+    try testing.expectEqual(@as(?u8, 1), routes.getLongestPrefix("api/v2/"));
+    try testing.expectEqual(@as(?u8, 3), routes.getLongestPrefix("static/app.js"));
+    try testing.expectEqual(@as(usize, 3), routes.count());
 }
 
 test "build at runtime" {
@@ -23,8 +24,8 @@ test "build at runtime" {
         .{ "api/", 1 },
         .{ "api/v1/", 2 },
         .{ "static/", 3 },
-    }, std.testing.allocator);
-    defer runtime.deinit(std.testing.allocator);
+    }, testing.allocator);
+    defer runtime.deinit(testing.allocator);
 
-    try std.testing.expectEqual(@as(?u8, 2), runtime.getLongestPrefix("api/v1/users/42"));
+    try testing.expectEqual(@as(?u8, 2), runtime.getLongestPrefix("api/v1/users/42"));
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const slot_ring = @import("stdx").slot_ring;
 
@@ -40,8 +41,8 @@ const Log = struct {
 
 test "a full ring drops the newest lines and the drain stays in order" {
     var ring: LogRing = undefined;
-    try ring.init(std.testing.allocator, undefined, 4);
-    defer ring.deinit(std.testing.allocator);
+    try ring.init(testing.allocator, undefined, 4);
+    defer ring.deinit(testing.allocator);
     var log: Log = .{ .ring = &ring };
 
     // Six lines into four slots: the first four commit, the last two
@@ -50,23 +51,23 @@ test "a full ring drops the newest lines and the drain stays in order" {
         var buf: [16]u8 = undefined;
         log.write(try std.mem.print(&buf, "line {d}", .{i}));
     }
-    try std.testing.expectEqual(4, ring.head());
-    try std.testing.expectEqual(2, log.dropped);
+    try testing.expectEqual(4, ring.head());
+    try testing.expectEqual(2, log.dropped);
     // Every line is committed or counted: nothing vanishes.
-    try std.testing.expectEqual(6, ring.head() + log.dropped);
+    try testing.expectEqual(6, ring.head() + log.dropped);
 
     var buffer: [128]u8 = undefined;
     var out: std.Io.Writer = .fixed(&buffer);
     try log.drain(&out);
-    try std.testing.expectEqualStrings("line 0\nline 1\nline 2\nline 3\n", out.buffered());
+    try testing.expectEqualStrings("line 0\nline 1\nline 2\nline 3\n", out.buffered());
 
     // The drain released every slot. The next line lands, and the
     // consumer resumes at its own position.
     log.write("after");
-    try std.testing.expectEqual(5, ring.head());
+    try testing.expectEqual(5, ring.head());
     var more: [32]u8 = undefined;
     var out2: std.Io.Writer = .fixed(&more);
     try log.drain(&out2);
-    try std.testing.expectEqualStrings("after\n", out2.buffered());
-    try std.testing.expectEqual(5, log.read_pos);
+    try testing.expectEqualStrings("after\n", out2.buffered());
+    try testing.expectEqual(5, log.read_pos);
 }

@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+const testing = std.testing;
 
 const RateLimit = @import("stdx").time.RateLimit;
 
@@ -22,11 +23,11 @@ test "a storm logs once per interval" {
     // The first failure goes out. Nine more inside the interval do not.
     try logAcceptFailure(&limit, atMs(0), &out);
     for (1..10) |i| try logAcceptFailure(&limit, atMs(@as(i64, @intCast(i)) * 100), &out);
-    try std.testing.expectEqualStrings("accept failed, 0 more held back\n", out.buffered());
+    try testing.expectEqualStrings("accept failed, 0 more held back\n", out.buffered());
 
     // The next interval logs again and reports the nine.
     try logAcceptFailure(&limit, atMs(1000), &out);
-    try std.testing.expectEqualStrings(
+    try testing.expectEqualStrings(
         "accept failed, 0 more held back\naccept failed, 9 more held back\n",
         out.buffered(),
     );
@@ -35,7 +36,7 @@ test "a storm logs once per interval" {
 // `default` is one second. `init` takes any `Io.Duration`.
 test "a custom interval" {
     var limit: RateLimit = .init(.fromMilliseconds(250));
-    try std.testing.expectEqual(0, limit.admit(atMs(0)));
-    try std.testing.expectEqual(null, limit.admit(atMs(100)));
-    try std.testing.expectEqual(1, limit.admit(atMs(250)));
+    try testing.expectEqual(0, limit.admit(atMs(0)));
+    try testing.expectEqual(null, limit.admit(atMs(100)));
+    try testing.expectEqual(1, limit.admit(atMs(250)));
 }

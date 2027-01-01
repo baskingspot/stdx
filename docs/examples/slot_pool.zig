@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const slot = @import("stdx").slot;
 
@@ -28,13 +29,13 @@ test "acquire, release, and walk in acquisition order" {
 
     // Release the middle stream. The walk keeps acquisition order.
     pool.release(handles[1]);
-    try std.testing.expect(!pool.isLive(handles[1]));
+    try testing.expect(!pool.isLive(handles[1]));
 
     var seen: [2]u32 = undefined;
     var count: usize = 0;
     var it = pool.iterator();
     while (it.next()) |item| : (count += 1) seen[count] = item.entry.id;
-    try std.testing.expectEqualSlices(u32, &.{ 0, 2 }, seen[0..count]);
+    try testing.expectEqualSlices(u32, &.{ 0, 2 }, seen[0..count]);
 }
 
 test "a full pool reports it" {
@@ -42,13 +43,13 @@ test "a full pool reports it" {
     var pool: Pool = .init(&entries);
 
     const handle = try pool.acquire();
-    try std.testing.expectError(error.NoSpaceLeft, pool.acquire());
+    try testing.expectError(error.NoSpaceLeft, pool.acquire());
 
     // The handle is the entry's index, so a caller never needs pointer
     // arithmetic to recover it.
-    try std.testing.expectEqual(@as(u32, 0), handle);
+    try testing.expectEqual(@as(u32, 0), handle);
     pool.release(handle);
-    try std.testing.expectEqual(handle, try pool.acquire());
+    try testing.expectEqual(handle, try pool.acquire());
 }
 
 test "release the entry a walk is visiting" {
@@ -62,7 +63,7 @@ test "release the entry a walk is visiting" {
     while (it.next()) |item| {
         pool.release(item.handle);
     }
-    try std.testing.expectEqual(@as(usize, 0), pool.count());
+    try testing.expectEqual(@as(usize, 0), pool.count());
 }
 
 // The owning form keeps the array inside the pool, so the whole value can be
@@ -76,18 +77,18 @@ test "an owning pool" {
 
     // The front of the list is the entry most recently moved there.
     cache.moveToFront(handle);
-    try std.testing.expectEqual(@as(u32, 7), cache.popFront().?.id);
-    try std.testing.expectEqual(@as(usize, 0), cache.count());
+    try testing.expectEqual(@as(u32, 7), cache.popFront().?.id);
+    try testing.expectEqual(@as(usize, 0), cache.count());
 }
 
 test "runtime capacity from an allocated slice" {
-    const entries = try std.testing.allocator.alloc(Stream, 128);
-    defer std.testing.allocator.free(entries);
+    const entries = try testing.allocator.alloc(Stream, 128);
+    defer testing.allocator.free(entries);
 
     var pool: Pool = .init(entries);
-    try std.testing.expectEqual(@as(usize, 128), pool.capacity());
+    try testing.expectEqual(@as(usize, 128), pool.capacity());
 
     const handle = try pool.acquire();
     pool.get(handle).id = 7;
-    try std.testing.expectEqual(@as(u32, 7), pool.get(handle).id);
+    try testing.expectEqual(@as(u32, 7), pool.get(handle).id);
 }

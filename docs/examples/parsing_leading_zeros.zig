@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const fmtx = @import("stdx").fmt;
 
@@ -22,23 +23,23 @@ fn bencodeInt(text: []const u8) !i64 {
 }
 
 test "the JSON integer grammar" {
-    try std.testing.expectEqual(0, try jsonInt("0"));
-    try std.testing.expectEqual(42, try jsonInt("42"));
-    try std.testing.expectEqual(-1, try jsonInt("-1"));
+    try testing.expectEqual(0, try jsonInt("0"));
+    try testing.expectEqual(42, try jsonInt("42"));
+    try testing.expectEqual(-1, try jsonInt("-1"));
 
-    try std.testing.expectError(error.InvalidCharacter, jsonInt("+42"));
-    try std.testing.expectError(error.InvalidCharacter, jsonInt("042"));
+    try testing.expectError(error.InvalidCharacter, jsonInt("+42"));
+    try testing.expectError(error.InvalidCharacter, jsonInt("042"));
 
     // JSON does allow negative zero, which parses as 0.
-    try std.testing.expectEqual(0, try jsonInt("-0"));
+    try testing.expectEqual(0, try jsonInt("-0"));
 
     // The default allows both, like std.fmt.parseInt.
-    try std.testing.expectEqual(42, try fmtx.atoi(i64, "+042"));
+    try testing.expectEqual(42, try fmtx.atoi(i64, "+042"));
 }
 
 test "the bencode integer grammar" {
-    try std.testing.expectEqual(-1, try bencodeInt("-1"));
-    try std.testing.expectError(error.InvalidCharacter, bencodeInt("-0"));
-    try std.testing.expectError(error.InvalidCharacter, bencodeInt("+1"));
-    try std.testing.expectError(error.InvalidCharacter, bencodeInt("007"));
+    try testing.expectEqual(-1, try bencodeInt("-1"));
+    try testing.expectError(error.InvalidCharacter, bencodeInt("-0"));
+    try testing.expectError(error.InvalidCharacter, bencodeInt("+1"));
+    try testing.expectError(error.InvalidCharacter, bencodeInt("007"));
 }

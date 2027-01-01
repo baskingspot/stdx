@@ -569,7 +569,7 @@ test "a JSON error keeps its line and column" {
     defer scrubbed.deinit();
 
     var diagnostics: json.Diagnostics = .{};
-    var scanner = json.Scanner.initCompleteInput(testing.allocator, scrubbed.bytes);
+    var scanner: json.Scanner = .initCompleteInput(testing.allocator, scrubbed.bytes);
     defer scanner.deinit();
     scanner.enableDiagnostics(&diagnostics);
 

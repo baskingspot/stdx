@@ -34,6 +34,7 @@
 //! not a codec problem.
 
 const std = @import("std");
+const base64 = std.base64;
 const assert = std.debug.assert;
 const Io = std.Io;
 const mem = std.mem;
@@ -148,7 +149,7 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
         pub fn encode(dest: []u8, source: []const u8) []const u8 {
             const out_len = encodedLen(source.len);
             assert(dest.len >= out_len);
-            if (comptime isa == .scalar) return fallback.encoder.encode(dest, source);
+            if (isa == .scalar) return fallback.encoder.encode(dest, source);
 
             const done = kernel.encodeBlocks(alphabet, dest.ptr, source.ptr, source.len);
             var i = done;
@@ -216,7 +217,7 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
         /// The input must be canonical: padding in place, and the unused
         /// bits of a partial trailing group zero.
         pub fn decode(dest: []u8, source: []const u8) Error![]u8 {
-            if (comptime isa == .scalar) return fallback.decode(dest, source);
+            if (isa == .scalar) return fallback.decode(dest, source);
             const out_len = try decodedLen(source);
             if (dest.len < out_len) return error.NoSpaceLeft;
 
@@ -337,8 +338,8 @@ pub fn Codec(comptime alphabet: [64]u8, comptime pad_char: ?u8) type {
         /// the fastest scalar implementation there, and a fallback slower
         /// than the thing this module replaces is not worth writing.
         const fallback = struct {
-            const encoder: std.base64.Base64Encoder = .init(alphabet, pad_char);
-            const decoder: std.base64.Base64Decoder = .init(alphabet, pad_char);
+            const encoder: base64.Base64Encoder = .init(alphabet, pad_char);
+            const decoder: base64.Base64Decoder = .init(alphabet, pad_char);
 
             fn decode(dest: []u8, source: []const u8) Error![]u8 {
                 const out_len = try decodedLen(source);
@@ -832,7 +833,7 @@ const x86 = struct {
         if (@reduce(.Or, pshufb(lo, t.lo) & pshufb(hi_nibbles, t.hi)) != 0) return false;
 
         var v = str +% pshufb(hi_nibbles, t.roll);
-        if (comptime t.special != null) {
+        if (t.special != null) {
             v = @select(
                 u8,
                 str == @as(Byte32, @splat(t.special.?)),
@@ -1083,16 +1084,16 @@ test "encode and decode: agree with std" {
         const len = random.random().uintLessThan(usize, source.len + 1);
         random.random().bytes(source[0..len]);
         const input = source[0..len];
-        try checkAgainstStd(standard, std.base64.standard, input, &ours, &theirs);
-        try checkAgainstStd(standard_no_pad, std.base64.standard_no_pad, input, &ours, &theirs);
-        try checkAgainstStd(url_safe, std.base64.url_safe, input, &ours, &theirs);
-        try checkAgainstStd(url_safe_no_pad, std.base64.url_safe_no_pad, input, &ours, &theirs);
+        try checkAgainstStd(standard, base64.standard, input, &ours, &theirs);
+        try checkAgainstStd(standard_no_pad, base64.standard_no_pad, input, &ours, &theirs);
+        try checkAgainstStd(url_safe, base64.url_safe, input, &ours, &theirs);
+        try checkAgainstStd(url_safe_no_pad, base64.url_safe_no_pad, input, &ours, &theirs);
     }
 }
 
 fn checkAgainstStd(
     comptime codec: type,
-    comptime theirs: std.base64.Codecs,
+    comptime theirs: base64.Codecs,
     source: []const u8,
     ours: []u8,
     their_buffer: []u8,
@@ -1160,23 +1161,13 @@ test "decode: rejects what std rejects, with the same error" {
 
 fn ourError(case: []const u8) ?anyerror {
     var decoded: [64]u8 = undefined;
-    if (standard.decode(&decoded, case)) |_| {
-        return null;
-    } else |err| {
-        return err;
-    }
+    return if (standard.decode(&decoded, case)) |_| null else |err| err;
 }
 
 fn stdError(case: []const u8) ?anyerror {
     var decoded: [64]u8 = undefined;
-    const len = std.base64.standard.Decoder.calcSizeForSlice(case) catch |err| {
-        return err;
-    };
-    if (std.base64.standard.Decoder.decode(decoded[0..len], case)) |_| {
-        return null;
-    } else |err| {
-        return err;
-    }
+    const len = try base64.standard.Decoder.calcSizeForSlice(case);
+    return if (base64.standard.Decoder.decode(decoded[0..len], case)) |_| null else |err| err;
 }
 
 test "decodeExact: round-trip across partial groups" {
@@ -1274,7 +1265,7 @@ test "AVX-512 encode block: the permute and multishift constants" {
     var expected: [64]u8 = undefined;
     for (0..16) |seed| {
         for (&plain, 0..) |*byte, i| byte.* = @truncate(i *% 37 +% seed *% 11);
-        const want = std.base64.standard.Encoder.encode(&expected, &plain);
+        const want = base64.standard.Encoder.encode(&expected, &plain);
         try testing.expectEqualSlices(u8, want, &modelAvx512Encode(plain));
     }
 }

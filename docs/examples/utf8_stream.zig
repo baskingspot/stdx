@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const utf8 = @import("stdx").utf8;
 
@@ -10,18 +11,18 @@ test "a message that arrives in pieces" {
     var state: utf8.State = .init;
 
     // The first piece stops after the lead byte of the two-byte codepoint.
-    try std.testing.expectEqual(@as(usize, 4), state.feed(message[0..4]));
-    try std.testing.expect(!state.complete());
+    try testing.expectEqual(@as(usize, 4), state.feed(message[0..4]));
+    try testing.expect(!state.complete());
 
-    try std.testing.expectEqual(message.len - 4, state.feed(message[4..]));
-    try std.testing.expect(state.complete());
+    try testing.expectEqual(message.len - 4, state.feed(message[4..]));
+    try testing.expect(state.complete());
 }
 
 // A byte that does not extend the sequence fails the state, and it stays
 // failed for every piece after it.
 test "a bad byte fails once" {
     var state: utf8.State = .init;
-    try std.testing.expectEqual(@as(usize, 3), state.feed("abc\xE4x"));
-    try std.testing.expect(!state.ok());
-    try std.testing.expectEqual(@as(usize, 0), state.feed("more"));
+    try testing.expectEqual(@as(usize, 3), state.feed("abc\xE4x"));
+    try testing.expect(!state.ok());
+    try testing.expectEqual(@as(usize, 0), state.feed("more"));
 }

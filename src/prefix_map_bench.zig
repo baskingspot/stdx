@@ -2,6 +2,7 @@
 //! against std's length-bucketed StaticStringMap over the same 1000 keys.
 
 const std = @import("std");
+const heap = std.heap;
 
 const stdx = @import("stdx");
 const prefix_map = stdx.prefix_map;
@@ -50,8 +51,8 @@ const Prefixes = prefix_map.Map(u16);
 
 pub fn benchmarkPrefixMapGet(b: *testingx.B) !void {
     prepare();
-    const map: Prefixes = try .init(&kvs, std.heap.page_allocator);
-    defer map.deinit(std.heap.page_allocator);
+    const map: Prefixes = try .init(&kvs, heap.page_allocator);
+    defer map.deinit(heap.page_allocator);
 
     var sink: u32 = 0;
     defer b.keepAlive(sink);
@@ -63,8 +64,8 @@ pub fn benchmarkPrefixMapGet(b: *testingx.B) !void {
 
 pub fn benchmarkPrefixMapLongest(b: *testingx.B) !void {
     prepare();
-    const map: Prefixes = try .init(&kvs, std.heap.page_allocator);
-    defer map.deinit(std.heap.page_allocator);
+    const map: Prefixes = try .init(&kvs, heap.page_allocator);
+    defer map.deinit(heap.page_allocator);
 
     var sink: u32 = 0;
     defer b.keepAlive(sink);
@@ -78,8 +79,8 @@ const Static = std.StaticStringMap(u16);
 
 pub fn benchmarkStaticStringMapGet(b: *testingx.B) !void {
     prepare();
-    const map: Static = try .init(&kvs, std.heap.page_allocator);
-    defer map.deinit(std.heap.page_allocator);
+    const map: Static = try .init(&kvs, heap.page_allocator);
+    defer map.deinit(heap.page_allocator);
 
     var sink: u32 = 0;
     defer b.keepAlive(sink);
@@ -91,8 +92,8 @@ pub fn benchmarkStaticStringMapGet(b: *testingx.B) !void {
 
 pub fn benchmarkStaticStringMapLongest(b: *testingx.B) !void {
     prepare();
-    const map: Static = try .init(&kvs, std.heap.page_allocator);
-    defer map.deinit(std.heap.page_allocator);
+    const map: Static = try .init(&kvs, heap.page_allocator);
+    defer map.deinit(heap.page_allocator);
 
     var sink: u32 = 0;
     defer b.keepAlive(sink);

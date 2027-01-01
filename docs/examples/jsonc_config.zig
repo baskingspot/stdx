@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const jsonc = @import("stdx").jsonc;
 
@@ -20,11 +21,11 @@ test "read a config file with comments" {
         \\    "tags": ["edge", "internal",],
         \\}
     ;
-    var config = try jsonc.parseFromSlice(Config, std.testing.allocator, source, .{}, .{});
+    var config = try jsonc.parseFromSlice(Config, testing.allocator, source, .{}, .{});
     defer config.deinit();
 
-    try std.testing.expectEqualStrings("gateway", config.value.name);
-    try std.testing.expectEqual(@as(u16, 8080), config.value.port);
-    try std.testing.expectEqual(@as(usize, 2), config.value.tags.len);
-    try std.testing.expectEqualStrings("internal", config.value.tags[1]);
+    try testing.expectEqualStrings("gateway", config.value.name);
+    try testing.expectEqual(@as(u16, 8080), config.value.port);
+    try testing.expectEqual(@as(usize, 2), config.value.tags.len);
+    try testing.expectEqualStrings("internal", config.value.tags[1]);
 }

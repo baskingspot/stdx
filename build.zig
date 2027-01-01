@@ -1,6 +1,7 @@
 const std = @import("std");
+const Build = std.Build;
 
-pub fn build(b: *std.Build) void {
+pub fn build(b: *Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -20,7 +21,7 @@ pub fn build(b: *std.Build) void {
     // first configure pass it is not fetched yet, `dependencyLazy` returns
     // null, and the build runner fetches it and reruns this script.
     const testingx_dep = b.dependencyLazy("testingx", .{ .target = target }) catch null;
-    const test_runner: ?std.Build.Step.Compile.TestRunner = if (testingx_dep) |dep|
+    const test_runner: ?Build.Step.Compile.TestRunner = if (testingx_dep) |dep|
         .{ .path = dep.path("src/runner.zig"), .mode = .simple }
     else
         null;
@@ -128,8 +129,8 @@ pub fn build(b: *std.Build) void {
         var host_query = b.graph.host.query;
         host_query.cpu_model = .baseline;
         const memcheck_target = b.resolveTargetQuery(host_query);
-        // ReleaseSafe, not Debug: the lane exists to catch a branch the
-        // optimizer introduces, and Debug does not optimize.
+        // safe, not debug: the lane exists to catch a branch the
+        // optimizer introduces, and debug does not optimize.
         const ct_tests = b.addTest(.{
             .root_module = b.createModule(.{
                 .root_source_file = b.path("src/ct.zig"),
@@ -159,11 +160,11 @@ pub fn build(b: *std.Build) void {
 
     if (b.lazyImport(@This(), "testingx")) |testingx| {
         const testingx_dependency = testingx_dep orelse unreachable;
-        // testingx builds the suite in ReleaseFast and keeps each imported
+        // testingx builds the suite in fast and keeps each imported
         // module's own optimize mode. The exported `mod` follows `-Doptimize`
-        // (Debug by default), so bench gets its own ReleaseFast build; sharing
+        // (debug by default), so bench gets its own fast build; sharing
         // `mod` would measure safety-checked code against the suite's
-        // ReleaseFast baselines.
+        // fast baselines.
         const bench_mod = b.createModule(.{
             .root_source_file = b.path("src/root.zig"),
             .target = target,
@@ -183,7 +184,7 @@ pub fn build(b: *std.Build) void {
 }
 
 /// One C-ABI probe object for the barrier check and the assembly steps.
-fn addAsmProbe(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+fn addAsmProbe(b: *Build, target: Build.ResolvedTarget) *Build.Step.Compile {
     const stdx_mod = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
@@ -201,8 +202,8 @@ fn addAsmProbe(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.
 }
 
 fn addAsmStep(
-    b: *std.Build,
-    target: std.Build.ResolvedTarget,
+    b: *Build,
+    target: Build.ResolvedTarget,
     step_name: []const u8,
     description: []const u8,
 ) void {

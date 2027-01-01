@@ -14,6 +14,7 @@
 const std = @import("std");
 const print = std.debug.print;
 const Io = std.Io;
+const mem = std.mem;
 
 const Range = struct { start: usize, end: usize };
 
@@ -25,7 +26,7 @@ pub fn main(init: std.process.Init) !void {
     }
     const target = args[1];
     const path = args[2];
-    if (!std.mem.eql(u8, target, "aarch64") and !std.mem.eql(u8, target, "x86_64")) {
+    if (!mem.eql(u8, target, "aarch64") and !mem.eql(u8, target, "x86_64")) {
         fail("unknown target '{s}'", .{target});
     }
 
@@ -53,11 +54,11 @@ pub fn main(init: std.process.Init) !void {
         );
     }
 
-    var lines = std.mem.splitScalar(u8, source[barriered.start..barriered.end], '\n');
+    var lines = mem.splitScalar(u8, source[barriered.start..barriered.end], '\n');
     var past_barrier = false;
     while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, " \t\r");
-        if (std.mem.eql(u8, trimmed, "#APP") or std.mem.eql(u8, trimmed, "//APP")) {
+        const trimmed = mem.trim(u8, line, " \t\r");
+        if (mem.eql(u8, trimmed, "#APP") or mem.eql(u8, trimmed, "//APP")) {
             past_barrier = true;
         }
         const instruction = instructionLine(line) orelse continue;
@@ -85,14 +86,14 @@ pub fn main(init: std.process.Init) !void {
 fn findBody(source: []const u8, name: []const u8) ?Range {
     var start: ?usize = null;
     var offset: usize = 0;
-    var lines = std.mem.splitScalar(u8, source, '\n');
+    var lines = mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| {
         if (start == null) {
-            if (isLabel(std.mem.trim(u8, line, " \t\r"), name)) {
+            if (isLabel(mem.trim(u8, line, " \t\r"), name)) {
                 start = offset + line.len + 1;
             }
-        } else if (std.mem.startsWith(u8, line, ".Lfunc_end") or
-            std.mem.startsWith(u8, line, "\t.size"))
+        } else if (mem.startsWith(u8, line, ".Lfunc_end") or
+            mem.startsWith(u8, line, "\t.size"))
         {
             return .{ .start = start.?, .end = offset };
         }
@@ -102,15 +103,15 @@ fn findBody(source: []const u8, name: []const u8) ?Range {
 }
 
 fn isLabel(line: []const u8, name: []const u8) bool {
-    if (!std.mem.endsWith(u8, line, ":")) return false;
+    if (!mem.endsWith(u8, line, ":")) return false;
     const label = line[0 .. line.len - 1];
-    return std.mem.endsWith(u8, label, name) and
+    return mem.endsWith(u8, label, name) and
         (label.len == name.len or label[label.len - name.len - 1] == '.');
 }
 
 fn hashBody(source: []const u8, range: Range) u64 {
     var hash: u64 = 0xcbf29ce484222325;
-    var lines = std.mem.splitScalar(u8, source[range.start..range.end], '\n');
+    var lines = mem.splitScalar(u8, source[range.start..range.end], '\n');
     while (lines.next()) |line| {
         const instruction = instructionLine(line) orelse continue;
         for (instruction) |byte| {
@@ -124,7 +125,7 @@ fn hashBody(source: []const u8, range: Range) u64 {
 /// The instruction part of an assembly line, or null for a label, a directive,
 /// or a comment.
 fn instructionLine(line: []const u8) ?[]const u8 {
-    const trimmed = std.mem.trim(u8, line, " \t\r");
+    const trimmed = mem.trim(u8, line, " \t\r");
     if (trimmed.len == 0) return null;
     if (trimmed[0] == '.' or trimmed[0] == '#' or trimmed[0] == '/') return null;
     if (trimmed[trimmed.len - 1] == ':') return null;
@@ -132,32 +133,32 @@ fn instructionLine(line: []const u8) ?[]const u8 {
 }
 
 fn firstWord(line: []const u8) []const u8 {
-    return line[0 .. std.mem.findAny(u8, line, " \t") orelse line.len];
+    return line[0 .. mem.findAny(u8, line, " \t") orelse line.len];
 }
 
 fn isConditionalBranch(target: []const u8, mnemonic: []const u8) bool {
-    if (std.mem.eql(u8, target, "aarch64")) {
-        if (std.mem.startsWith(u8, mnemonic, "b.")) return true;
+    if (mem.eql(u8, target, "aarch64")) {
+        if (mem.startsWith(u8, mnemonic, "b.")) return true;
         for ([_][]const u8{ "cbz", "cbnz", "tbz", "tbnz" }) |branch| {
-            if (std.mem.eql(u8, mnemonic, branch)) return true;
+            if (mem.eql(u8, mnemonic, branch)) return true;
         }
         return false;
     }
 
     // x86_64: every jump except the unconditional `jmp` is conditional. The
     // loop family is conditional too.
-    if (std.mem.startsWith(u8, mnemonic, "loop")) return true;
-    return std.mem.startsWith(u8, mnemonic, "j") and !std.mem.eql(u8, mnemonic, "jmp");
+    if (mem.startsWith(u8, mnemonic, "loop")) return true;
+    return mem.startsWith(u8, mnemonic, "j") and !mem.eql(u8, mnemonic, "jmp");
 }
 
 fn isConditionalMove(target: []const u8, mnemonic: []const u8) bool {
-    if (std.mem.eql(u8, target, "aarch64")) {
+    if (mem.eql(u8, target, "aarch64")) {
         for ([_][]const u8{ "csel", "csinc", "csinv", "csneg", "cset", "csetm" }) |move| {
-            if (std.mem.eql(u8, mnemonic, move)) return true;
+            if (mem.eql(u8, mnemonic, move)) return true;
         }
         return false;
     }
-    return std.mem.startsWith(u8, mnemonic, "cmov");
+    return mem.startsWith(u8, mnemonic, "cmov");
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {

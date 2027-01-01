@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const heap = @import("stdx").heap;
 
@@ -21,20 +22,20 @@ fn evaluate(allocator: std.mem.Allocator) !u64 {
 }
 
 test "an arena per job" {
-    var bump: Arena = .init(std.testing.allocator);
+    var bump: Arena = .init(testing.allocator);
     defer bump.deinit();
 
-    try std.testing.expectEqual(@as(u64, 4950), try evaluate(bump.allocator()));
+    try testing.expectEqual(@as(u64, 4950), try evaluate(bump.allocator()));
 }
 
 test "a reset refills the chunks" {
-    var bump: Arena = .init(std.testing.allocator);
+    var bump: Arena = .init(testing.allocator);
     defer bump.deinit();
 
     const first = try bump.allocator().create(u64);
     bump.reset(.retain_capacity);
     const again = try bump.allocator().create(u64);
-    try std.testing.expectEqual(first, again);
+    try testing.expectEqual(first, again);
 }
 
 // A struct that is copied by value stores the state, not the arena, and
@@ -64,8 +65,8 @@ const Table = struct {
 
 test "a stored state" {
     var table: Table = .{};
-    defer table.deinit(std.testing.allocator);
+    defer table.deinit(testing.allocator);
 
-    const values = try table.build(std.testing.allocator, 8);
-    try std.testing.expectEqual(@as(u64, 7), values[7].*);
+    const values = try table.build(testing.allocator, 8);
+    try testing.expectEqual(@as(u64, 7), values[7].*);
 }

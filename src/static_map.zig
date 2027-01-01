@@ -93,7 +93,7 @@ pub fn Custom(
 /// every lookup of a comptime-built table would miss. Use `Custom` with your
 /// own context for such keys.
 pub fn Auto(comptime K: type, comptime V: type, comptime kvs: anytype) type {
-    if (comptime hashesPaddingBits(K)) {
+    if (hashesPaddingBits(K)) {
         @compileError("static_map.Auto: key type " ++ @typeName(K) ++ " has bits narrower than " ++
             "a byte, which std.hash.autoHash hashes differently at comptime than at runtime, " ++
             "so every lookup would miss. Use a key at least a byte wide, or static_map.Custom " ++
@@ -117,7 +117,7 @@ fn hashesPaddingBits(comptime T: type) bool {
             if (info.layout == .@"packed") break :blk @bitSizeOf(T) % 8 != 0;
             const count = comptime info.field_names.len;
             inline for (0..count) |i| {
-                if (hashesPaddingBits(comptime info.field_types[i])) break :blk true;
+                if (hashesPaddingBits(info.field_types[i])) break :blk true;
             }
             break :blk false;
         },
@@ -127,7 +127,7 @@ fn hashesPaddingBits(comptime T: type) bool {
             }
             const count = comptime info.field_names.len;
             inline for (0..count) |i| {
-                if (hashesPaddingBits(comptime info.field_types[i])) break :blk true;
+                if (hashesPaddingBits(info.field_types[i])) break :blk true;
             }
             break :blk false;
         },

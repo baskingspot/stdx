@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const priority_queue = @import("stdx").priority_queue;
 
@@ -22,10 +23,10 @@ test "timers pop in deadline order" {
     try timers.push(.{ .deadline_ms = 200, .id = 3 });
 
     // Peek reads the next deadline without removing it.
-    try std.testing.expectEqual(100, timers.peek().?.deadline_ms);
+    try testing.expectEqual(100, timers.peek().?.deadline_ms);
 
-    try std.testing.expectEqual(2, timers.pop().?.id);
-    try std.testing.expectEqual(3, timers.pop().?.id);
-    try std.testing.expectEqual(1, timers.pop().?.id);
-    try std.testing.expectEqual(null, timers.pop());
+    try testing.expectEqual(2, timers.pop().?.id);
+    try testing.expectEqual(3, timers.pop().?.id);
+    try testing.expectEqual(1, timers.pop().?.id);
+    try testing.expectEqual(null, timers.pop());
 }

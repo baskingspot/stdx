@@ -311,7 +311,7 @@ inline fn isNoEscapeVec(chunk: Chunk) bool {
 inline fn scanPlainAscii(bytes: []const u8, limit_len: usize) usize {
     const n = @min(bytes.len, limit_len);
     var i: usize = 0;
-    if (comptime simd_width) |width| {
+    if (simd_width) |width| {
         while (i + width <= n and isPlainAsciiVec(bytes[i..][0..width].*)) : (i += width) {}
     }
     while (i < n and isPlainAscii(bytes[i])) : (i += 1) {}
@@ -321,7 +321,7 @@ inline fn scanPlainAscii(bytes: []const u8, limit_len: usize) usize {
 inline fn scanNoEscape(bytes: []const u8, limit_len: usize) usize {
     const n = @min(bytes.len, limit_len);
     var i: usize = 0;
-    if (comptime simd_width) |width| {
+    if (simd_width) |width| {
         while (i + width <= n and isNoEscapeVec(bytes[i..][0..width].*)) : (i += width) {}
     }
     while (i < n and isNoEscape(bytes[i])) : (i += 1) {}

@@ -9,6 +9,7 @@
 const std = @import("std");
 const Io = std.Io;
 const testing = std.testing;
+const time = std.time;
 
 /// The fractional-second width.
 pub const Precision = enum {
@@ -28,8 +29,8 @@ pub const Error = Io.Writer.Error || error{
 };
 
 /// The first instant of year 0000 and the last of year 9999.
-const min_timestamp_ns: i96 = -719_528 * std.time.ns_per_day;
-const max_timestamp_ns: i96 = 2_932_897 * std.time.ns_per_day - 1;
+const min_timestamp_ns: i96 = -719_528 * time.ns_per_day;
+const max_timestamp_ns: i96 = 2_932_897 * time.ns_per_day - 1;
 
 /// Write `timestamp` as UTC RFC 3339: `YYYY-MM-DDTHH:MM:SS[.fff]Z`.
 ///
@@ -47,10 +48,10 @@ pub fn write(
         return error.TimestampOutOfRange;
     }
 
-    const days: i64 = @intCast(@divFloor(timestamp.nanoseconds, std.time.ns_per_day));
-    const day_ns: i64 = @intCast(@mod(timestamp.nanoseconds, std.time.ns_per_day));
-    const seconds: u32 = @intCast(@divFloor(day_ns, std.time.ns_per_s));
-    const fraction: u32 = @intCast(@mod(timestamp.nanoseconds, std.time.ns_per_s));
+    const days: i64 = @intCast(@divFloor(timestamp.nanoseconds, time.ns_per_day));
+    const day_ns: i64 = @intCast(@mod(timestamp.nanoseconds, time.ns_per_day));
+    const seconds: u32 = @intCast(@divFloor(day_ns, time.ns_per_s));
+    const fraction: u32 = @intCast(@mod(timestamp.nanoseconds, time.ns_per_s));
 
     const date = civilFromDays(days);
     try writer.print("{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}", .{
@@ -63,8 +64,8 @@ pub fn write(
     });
     switch (precision) {
         .seconds => {},
-        .milliseconds => try writer.print(".{d:0>3}", .{fraction / std.time.ns_per_ms}),
-        .microseconds => try writer.print(".{d:0>6}", .{fraction / std.time.ns_per_us}),
+        .milliseconds => try writer.print(".{d:0>3}", .{fraction / time.ns_per_ms}),
+        .microseconds => try writer.print(".{d:0>6}", .{fraction / time.ns_per_us}),
         .nanoseconds => try writer.print(".{d:0>9}", .{fraction}),
     }
     try writer.writeAll("Z");

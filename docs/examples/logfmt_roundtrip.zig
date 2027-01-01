@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+const testing = std.testing;
 
 const logfmt = @import("stdx").logfmt;
 
@@ -16,7 +17,7 @@ test "write a logfmt line" {
     var buffer: [128]u8 = undefined;
     var w: Io.Writer = .fixed(&buffer);
     try logfmt.write(&w, &entries);
-    try std.testing.expectEqualStrings(
+    try testing.expectEqualStrings(
         "level=info msg=\"a value with spaces\" active empty=",
         w.buffered(),
     );
@@ -24,14 +25,14 @@ test "write a logfmt line" {
     var parsed: [8]logfmt.Entry = undefined;
     var scratch: [buffer.len]u8 = undefined;
     const doc = try logfmt.parse(w.buffered(), &parsed, &scratch, .{});
-    try std.testing.expectEqualStrings("a value with spaces", doc.get("msg").?.value.?);
-    try std.testing.expect(doc.get("active").?.value == null);
-    try std.testing.expectEqualStrings("", doc.get("empty").?.value.?);
+    try testing.expectEqualStrings("a value with spaces", doc.get("msg").?.value.?);
+    try testing.expect(doc.get("active").?.value == null);
+    try testing.expectEqualStrings("", doc.get("empty").?.value.?);
 }
 
 test "write one entry" {
     var buffer: [64]u8 = undefined;
     var w: Io.Writer = .fixed(&buffer);
     try logfmt.writeEntry(&w, .{ .key = "msg", .value = "line one\nline two" });
-    try std.testing.expectEqualStrings("msg=\"line one\\nline two\"", w.buffered());
+    try testing.expectEqualStrings("msg=\"line one\\nline two\"", w.buffered());
 }

@@ -2,6 +2,7 @@
 //! sort on 1M integers, and select against sorting the whole slice.
 
 const std = @import("std");
+const heap = std.heap;
 const mem = std.mem;
 const sort = std.sort;
 
@@ -47,7 +48,7 @@ fn blockU32(items: []u32, _: []u32) void {
 }
 
 pub fn benchmarkRadixU32Random(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);
@@ -60,7 +61,7 @@ pub fn benchmarkRadixU32Random(b: *testingx.B) !void {
 }
 
 pub fn benchmarkPdqU32Random(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);
@@ -71,7 +72,7 @@ pub fn benchmarkPdqU32Random(b: *testingx.B) !void {
 }
 
 pub fn benchmarkBlockU32Random(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);
@@ -82,7 +83,7 @@ pub fn benchmarkBlockU32Random(b: *testingx.B) !void {
 }
 
 pub fn benchmarkRadixU32Sorted(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);
@@ -94,7 +95,7 @@ pub fn benchmarkRadixU32Sorted(b: *testingx.B) !void {
 }
 
 pub fn benchmarkPdqU32Sorted(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);
@@ -104,7 +105,7 @@ pub fn benchmarkPdqU32Sorted(b: *testingx.B) !void {
 }
 
 pub fn benchmarkRadixU64Random(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u64, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u64, n);
@@ -122,7 +123,7 @@ pub fn benchmarkRadixU64Random(b: *testingx.B) !void {
 }
 
 pub fn benchmarkPdqU64Random(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u64, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u64, n);
@@ -138,7 +139,7 @@ pub fn benchmarkPdqU64Random(b: *testingx.B) !void {
 }
 
 pub fn benchmarkSelectMedian(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);
@@ -155,7 +156,7 @@ pub fn benchmarkSelectMedian(b: *testingx.B) !void {
 }
 
 pub fn benchmarkSortMedian(b: *testingx.B) !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = heap.page_allocator;
     const base = try allocator.alloc(u32, n);
     defer allocator.free(base);
     const items = try allocator.alloc(u32, n);

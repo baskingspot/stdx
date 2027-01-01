@@ -79,12 +79,12 @@ fn Element(comptime T: type) type {
 fn Storage(comptime T: type, comptime length: comptime_int) type {
     const Attrs = Type.Struct.FieldAttributes;
     const info = @typeInfo(Element(T)).@"struct";
-    const count = comptime info.field_names.len;
+    const count = info.field_names.len;
     var field_names: [count][]const u8 = undefined;
     var field_types: [count]type = undefined;
     var field_attrs: [count]Attrs = undefined;
     for (0..count) |i| {
-        if (comptime info.field_attrs[i].@"comptime") {
+        if (info.field_attrs[i].@"comptime") {
             @compileError(
                 "multi_array.Array and multi_array.Buffer do not support comptime fields",
             );

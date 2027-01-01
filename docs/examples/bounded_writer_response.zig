@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const BoundedWriter = @import("stdx").BoundedWriter;
 
@@ -13,19 +14,19 @@ fn render(rows: []const u32, out: *BoundedWriter) !void {
 }
 
 test "a response that fits is kept whole" {
-    var out: BoundedWriter = .init(std.testing.allocator, 64);
+    var out: BoundedWriter = .init(testing.allocator, 64);
     defer out.deinit();
 
     try render(&.{ 1, 2, 3 }, &out);
-    try std.testing.expectEqualStrings("[1,2,3]", out.written());
+    try testing.expectEqualStrings("[1,2,3]", out.written());
 }
 
 test "a write past the limit fails and keeps the prefix" {
-    var out: BoundedWriter = .init(std.testing.allocator, 8);
+    var out: BoundedWriter = .init(testing.allocator, 8);
     defer out.deinit();
 
     // "[" and the first row make 7 bytes, and the separator reaches the
     // limit exactly. The next digit is the write that fails.
-    try std.testing.expectError(error.WriteFailed, render(&.{ 123_456, 2 }, &out));
-    try std.testing.expectEqualStrings("[123456,", out.written());
+    try testing.expectError(error.WriteFailed, render(&.{ 123_456, 2 }, &out));
+    try testing.expectEqualStrings("[123456,", out.written());
 }

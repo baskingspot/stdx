@@ -80,7 +80,7 @@ pub fn SlabAllocator(comptime config: Config) type {
         }
 
         pub fn deinit(self: *Self, gpa: Allocator) void {
-            if (comptime runtime_safety) {
+            if (runtime_safety) {
                 inline for (0..fallback_index + 1) |index| {
                     assert(self.live_counts[index] == 0);
                 }
@@ -96,7 +96,7 @@ pub fn SlabAllocator(comptime config: Config) type {
             inline for (config.size_classes, 0..) |size_class, index| {
                 if (size <= size_class.size) {
                     const slot = self.pools[index].create(gpa) catch @panic("OOM");
-                    if (comptime runtime_safety) {
+                    if (runtime_safety) {
                         assert(self.live_counts[index] < math.maxInt(u64));
                         self.live_counts[index] += 1;
                     }
@@ -105,7 +105,7 @@ pub fn SlabAllocator(comptime config: Config) type {
             }
 
             const memory = gpa.alignedAlloc(u8, config.alignment, size) catch @panic("OOM");
-            if (comptime runtime_safety) {
+            if (runtime_safety) {
                 assert(self.live_counts[fallback_index] < math.maxInt(u64));
                 self.live_counts[fallback_index] += 1;
             }
@@ -118,7 +118,7 @@ pub fn SlabAllocator(comptime config: Config) type {
 
             inline for (config.size_classes, 0..) |size_class, index| {
                 if (size <= size_class.size) {
-                    if (comptime runtime_safety) {
+                    if (runtime_safety) {
                         assert(self.live_counts[index] > 0);
                         self.live_counts[index] -= 1;
                     }
@@ -131,7 +131,7 @@ pub fn SlabAllocator(comptime config: Config) type {
                 }
             }
 
-            if (comptime runtime_safety) {
+            if (runtime_safety) {
                 assert(self.live_counts[fallback_index] > 0);
                 self.live_counts[fallback_index] -= 1;
             }
@@ -260,7 +260,7 @@ test "cleans up after partial preheat failure" {
 }
 
 test "runtime-safety accounting tracks pooled and fallback allocations" {
-    if (comptime runtime_safety) {
+    if (runtime_safety) {
         const TestSlab = SlabAllocator(.{ .size_classes = &.{.{ .size = 8 }} });
         var slab: TestSlab = try .init(testing.allocator);
         defer slab.deinit(testing.allocator);
@@ -280,14 +280,14 @@ test "runtime-safety accounting tracks pooled and fallback allocations" {
 test "does not retain a direct allocator field" {
     const TestSlab = SlabAllocator(.{ .size_classes = &.{.{ .size = 8 }} });
     const info = @typeInfo(TestSlab).@"struct";
-    const count = comptime info.field_names.len;
+    const count = info.field_names.len;
     inline for (0..count) |i| {
         try testing.expect(comptime info.field_types[i] != Allocator);
     }
 }
 
 test "runtime-safety accounting has no production storage" {
-    if (comptime !runtime_safety) {
+    if (!runtime_safety) {
         const TestSlab = SlabAllocator(.{ .size_classes = &.{.{ .size = 8 }} });
         const pools_size = @sizeOf(@FieldType(TestSlab, "pools"));
         try testing.expectEqual(pools_size, @sizeOf(TestSlab));

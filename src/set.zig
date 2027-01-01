@@ -20,6 +20,7 @@
 //! `unite` and `subtract`, and call the other three on the smaller set.
 
 const std = @import("std");
+const hash_map = std.hash_map;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const sort = std.sort;
@@ -182,11 +183,11 @@ pub fn Custom(comptime K: type, comptime Context: type, buffer_capacity: comptim
 }
 
 pub fn Auto(comptime K: type, buffer_capacity: comptime_int) type {
-    return Custom(K, std.hash_map.AutoContext(K), buffer_capacity);
+    return Custom(K, hash_map.AutoContext(K), buffer_capacity);
 }
 
 pub fn String(comptime buffer_capacity: comptime_int) type {
-    return Custom([]const u8, std.hash_map.StringContext, buffer_capacity);
+    return Custom([]const u8, hash_map.StringContext, buffer_capacity);
 }
 
 /// The allocator-backed set: the same vocabulary and the same algebra as the
@@ -205,11 +206,11 @@ pub const Growing = struct {
 
             const algebra = Algebra(Self);
 
-            pub const Map = std.hash_map.HashMapUnmanaged(
+            pub const Map = hash_map.HashMapUnmanaged(
                 K,
                 void,
                 Context,
-                std.hash_map.default_max_load_percentage,
+                hash_map.default_max_load_percentage,
             );
             /// The key type.
             pub const Key = K;
@@ -327,10 +328,10 @@ pub const Growing = struct {
     }
 
     pub fn Auto(comptime K: type) type {
-        return Growing.Custom(K, std.hash_map.AutoContext(K));
+        return Growing.Custom(K, hash_map.AutoContext(K));
     }
 
-    pub const String = Growing.Custom([]const u8, std.hash_map.StringContext);
+    pub const String = Growing.Custom([]const u8, hash_map.StringContext);
 };
 
 /// The set algebra, written once for both storage forms. `S` provides

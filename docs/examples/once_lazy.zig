@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const once = @import("stdx").once;
 
@@ -11,10 +12,10 @@ fn load() u32 {
 
 test "lazy" {
     var lazy: once.Lazy(u32, load) = .empty;
-    try std.testing.expectEqual(@as(u32, 42), lazy.get().*);
-    try std.testing.expectEqual(@as(u32, 42), lazy.get().*);
-    try std.testing.expectEqual(@as(u32, 1), calls);
-    try std.testing.expect(lazy.isInitialized());
+    try testing.expectEqual(@as(u32, 42), lazy.get().*);
+    try testing.expectEqual(@as(u32, 42), lazy.get().*);
+    try testing.expectEqual(@as(u32, 1), calls);
+    try testing.expect(lazy.isInitialized());
 }
 
 fn initWith(ctx: *u32) u32 {
@@ -24,11 +25,11 @@ fn initWith(ctx: *u32) u32 {
 
 test "sync cell" {
     var cell: once.SyncCell(u32) = .empty;
-    try std.testing.expectEqual(@as(?*u32, null), cell.get());
+    try testing.expectEqual(@as(?*u32, null), cell.get());
 
     var init_calls: u32 = 0;
-    const value = try cell.getOrInit(std.testing.io, &init_calls, initWith);
-    try std.testing.expectEqual(@as(u32, 7), value.*);
-    try std.testing.expectEqual(@as(u32, 1), init_calls);
-    try std.testing.expectError(error.AlreadySet, cell.set(std.testing.io, 9));
+    const value = try cell.getOrInit(testing.io, &init_calls, initWith);
+    try testing.expectEqual(@as(u32, 7), value.*);
+    try testing.expectEqual(@as(u32, 1), init_calls);
+    try testing.expectError(error.AlreadySet, cell.set(testing.io, 9));
 }

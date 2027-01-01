@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const mem = std.mem;
 
 const shell = @import("shell");
 
@@ -90,11 +91,11 @@ const curated = [_][]const u8{
     "🚀",
 };
 
-fn addCurated(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
+fn addCurated(arena: mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
     for (curated) |text| try cases.append(arena, text);
 }
 
-fn addSingleBytes(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
+fn addSingleBytes(arena: mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
     for (1..256) |byte| {
         const text = try arena.alloc(u8, 1);
         text[0] = @intCast(byte);
@@ -104,7 +105,7 @@ fn addSingleBytes(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8)) !
 
 /// Every byte next to a plain byte, on both sides and doubled, so the class
 /// boundaries around the word are exercised in more than one position.
-fn addNeighbors(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
+fn addNeighbors(arena: mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
     for (1..256) |byte| {
         const b: u8 = @intCast(byte);
         const before = try arena.alloc(u8, 2);
@@ -124,9 +125,12 @@ fn addNeighbors(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8)) !vo
     }
 }
 
-const special = [_]u8{ ' ', '\'', '\\', '$', '`', '!', '\n', '\t', '\r', 27, 127, 128, 255, 'a', 'Z', '-', ':', '/' };
+const special = [_]u8{
+    ' ', '\'', '\\', '$', '`', '!', '\n', '\t', '\r', 27,
+    127, 128,  255,  'a', 'Z', '-', ':',  '/',
+};
 
-fn addSpecialPairs(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
+fn addSpecialPairs(arena: mem.Allocator, cases: *std.ArrayList([]const u8)) !void {
     for (special) |left| {
         for (special) |right| {
             const pair = try arena.alloc(u8, 2);
@@ -146,7 +150,7 @@ fn nextByte() u8 {
     return @truncate(1 + (state >> 32) % 255);
 }
 
-fn addGenerated(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8), count: usize) !void {
+fn addGenerated(arena: mem.Allocator, cases: *std.ArrayList([]const u8), count: usize) !void {
     for (0..count) |_| {
         const length = nextByte() % (max_case + 1);
         const text = try arena.alloc(u8, length);
@@ -156,7 +160,7 @@ fn addGenerated(arena: std.mem.Allocator, cases: *std.ArrayList([]const u8), cou
 }
 
 fn writeExpected(
-    arena: std.mem.Allocator,
+    arena: mem.Allocator,
     io: Io,
     work: []const u8,
     cases: []const []const u8,
@@ -178,7 +182,7 @@ fn writeExpected(
 }
 
 fn writeScript(
-    arena: std.mem.Allocator,
+    arena: mem.Allocator,
     io: Io,
     work: []const u8,
     dialect: shell.Dialect,
@@ -229,7 +233,7 @@ fn writeScript(
 }
 
 fn writeScriptFile(
-    arena: std.mem.Allocator,
+    arena: mem.Allocator,
     io: Io,
     work: []const u8,
     tag: []const u8,
@@ -237,18 +241,18 @@ fn writeScriptFile(
     bytes: []const u8,
 ) !void {
     var buffer: [64]u8 = undefined;
-    const name = try std.fmt.bufPrint(&buffer, "{s}.{s}.sh", .{ tag, mode });
+    const name = try mem.print(&buffer, "{s}.{s}.sh", .{ tag, mode });
     try writeFile(arena, io, work, name, bytes);
 }
 
 fn writeFile(
-    arena: std.mem.Allocator,
+    arena: mem.Allocator,
     io: Io,
     work: []const u8,
     name: []const u8,
     bytes: []const u8,
 ) !void {
-    const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ work, name });
+    const path = try arena.print("{s}/{s}", .{ work, name });
     const file = try Io.Dir.cwd().createFile(io, path, .{});
     defer file.close(io);
     try file.writeStreamingAll(io, bytes);

@@ -209,7 +209,7 @@ pub fn fillRandom(buf: []u8) FillRandomError!void {
             }
         },
         else => {
-            if (comptime @TypeOf(c.arc4random_buf) != void) {
+            if (@TypeOf(c.arc4random_buf) != void) {
                 c.arc4random_buf(buf.ptr, buf.len);
             } else {
                 return error.RandomUnavailable;
@@ -254,12 +254,12 @@ test setsockopt {
 
 test getpeername {
     const io = testing.io;
-    const listen_addr = try net.IpAddress.parseIp4("127.0.0.1", 0);
+    const listen_addr: net.IpAddress = try .parseIp4("127.0.0.1", 0);
     var listener = try listen_addr.listen(io, .{ .reuse_address = true });
     defer listener.deinit(io);
     const port = listener.socket.address.getPort();
 
-    const connect_addr = try net.IpAddress.parseIp4("127.0.0.1", port);
+    const connect_addr: net.IpAddress = try .parseIp4("127.0.0.1", port);
     const client = try connect_addr.connect(io, .{ .mode = .stream });
     defer client.close(io);
     const server = try listener.accept(io);
@@ -274,13 +274,13 @@ test getpeername {
 
 test getsockname {
     const io = testing.io;
-    const listen_addr = try net.IpAddress.parseIp4("127.0.0.1", 0);
+    const listen_addr: net.IpAddress = try .parseIp4("127.0.0.1", 0);
     var listener = try listen_addr.listen(io, .{ .reuse_address = true });
     defer listener.deinit(io);
     const port = listener.socket.address.getPort();
     try testing.expect(port != 0);
 
-    const connect_addr = try net.IpAddress.parseIp4("127.0.0.1", port);
+    const connect_addr: net.IpAddress = try .parseIp4("127.0.0.1", port);
     const client = try connect_addr.connect(io, .{ .mode = .stream });
     defer client.close(io);
     const server = try listener.accept(io);

@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const fmt = std.fmt;
+const mem = std.mem;
 
 const stdx = @import("stdx");
 const memx = stdx.mem;
@@ -71,37 +72,37 @@ fn run(
         sink +%= switch (op) {
             .find => switch (impl) {
                 .ours => memchr.find(hidden, 0) orelse 0,
-                .std => std.mem.findScalar(u8, hidden, 0) orelse 0,
+                .std => mem.findScalar(u8, hidden, 0) orelse 0,
                 .mem => unreachable,
             },
             .find2 => switch (impl) {
                 .ours => memchr.find2(hidden, 0, 1) orelse 0,
-                .std => std.mem.findAny(u8, hidden, &needles2) orelse 0,
+                .std => mem.findAny(u8, hidden, &needles2) orelse 0,
                 .mem => memx.findAny(u8, hidden, &needles2) orelse 0,
             },
             .find3 => switch (impl) {
                 .ours => memchr.find3(hidden, 0, 1, 2) orelse 0,
-                .std => std.mem.findAny(u8, hidden, &needles3) orelse 0,
+                .std => mem.findAny(u8, hidden, &needles3) orelse 0,
                 .mem => memx.findAny(u8, hidden, &needles3) orelse 0,
             },
             .rfind => switch (impl) {
                 .ours => memchr.rfind(hidden, 0) orelse 0,
-                .std => std.mem.findScalarLast(u8, hidden, 0) orelse 0,
+                .std => mem.findScalarLast(u8, hidden, 0) orelse 0,
                 .mem => memx.findScalarLast(u8, hidden, 0) orelse 0,
             },
             .rfind2 => switch (impl) {
                 .ours => memchr.rfind2(hidden, 0, 1) orelse 0,
-                .std => std.mem.findLastAny(u8, hidden, &needles2) orelse 0,
+                .std => mem.findLastAny(u8, hidden, &needles2) orelse 0,
                 .mem => unreachable,
             },
             .rfind3 => switch (impl) {
                 .ours => memchr.rfind3(hidden, 0, 1, 2) orelse 0,
-                .std => std.mem.findLastAny(u8, hidden, &needles3) orelse 0,
+                .std => mem.findLastAny(u8, hidden, &needles3) orelse 0,
                 .mem => unreachable,
             },
             .count => switch (impl) {
                 .ours => memchr.count(hidden, 0),
-                .std => std.mem.countScalar(u8, hidden, 0),
+                .std => mem.countScalar(u8, hidden, 0),
                 .mem => unreachable,
             },
         };

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const dotenv = @import("stdx").dotenv;
 
@@ -17,19 +18,19 @@ test "report the line that does not parse" {
     // `parse` returns the error. The position comes back through the struct,
     // so a caller that only fails fast passes no options at all.
     var diagnostic: dotenv.Diagnostics = undefined;
-    try std.testing.expectError(
+    try testing.expectError(
         dotenv.Error.InvalidKey,
         dotenv.parse(source, &entries, &scratch, .{ .diagnostics = &diagnostic }),
     );
 
     // The offset points into the original bytes, and the line and column
     // count them.
-    try std.testing.expectEqual('.', source[diagnostic.offset]);
-    try std.testing.expectEqual(@as(u32, 3), diagnostic.line);
-    try std.testing.expectEqual(@as(u32, 8), diagnostic.column);
+    try testing.expectEqual('.', source[diagnostic.offset]);
+    try testing.expectEqual(@as(u32, 3), diagnostic.line);
+    try testing.expectEqual(@as(u32, 8), diagnostic.column);
 
     // `lineText` returns the offending line for a message or a log line.
-    try std.testing.expectEqualStrings("invalid key", diagnostic.message());
+    try testing.expectEqualStrings("invalid key", diagnostic.message());
     const line = dotenv.lineText(source, diagnostic.line);
-    try std.testing.expectEqualStrings("TIMEOUT.SECONDS=30", line);
+    try testing.expectEqualStrings("TIMEOUT.SECONDS=30", line);
 }

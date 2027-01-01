@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const jsonc = @import("stdx").jsonc;
 
@@ -18,14 +19,14 @@ test "an error points at the source position" {
     try jsonc.scrubInPlace(&buffer, .{});
 
     var diagnostics: std.json.Diagnostics = .{};
-    var scanner: std.json.Scanner = .initCompleteInput(std.testing.allocator, &buffer);
+    var scanner: std.json.Scanner = .initCompleteInput(testing.allocator, &buffer);
     defer scanner.deinit();
     scanner.enableDiagnostics(&diagnostics);
 
     const Config = struct { a: u8, b: u8 };
-    const result = std.json.parseFromTokenSource(Config, std.testing.allocator, &scanner, .{});
-    try std.testing.expectError(error.SyntaxError, result);
+    const result = std.json.parseFromTokenSource(Config, testing.allocator, &scanner, .{});
+    try testing.expectError(error.SyntaxError, result);
 
-    try std.testing.expectEqual(@as(u64, 5), diagnostics.getLine());
-    try std.testing.expectEqual(@as(u64, 5), diagnostics.getColumn());
+    try testing.expectEqual(@as(u64, 5), diagnostics.getLine());
+    try testing.expectEqual(@as(u64, 5), diagnostics.getColumn());
 }

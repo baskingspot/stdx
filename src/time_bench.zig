@@ -24,7 +24,7 @@ pub fn benchmarkWriteRfc3339Millis(b: *testingx.B) !void {
     var i: u64 = 0;
     while (try b.loop()) : (i +%= 1) {
         var writer: Io.Writer = .fixed(&buffer);
-        const timestamp = Io.Timestamp.fromNanoseconds(
+        const timestamp: Io.Timestamp = .fromNanoseconds(
             1_700_000_000_000_000_000 + @as(i96, @intCast(i)) * 1_000_000,
         );
         try timex.writeRfc3339(&writer, timestamp, .milliseconds);

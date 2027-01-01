@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const btree = @import("stdx").btree;
 
@@ -7,7 +8,7 @@ const btree = @import("stdx").btree;
 const Scores = btree.Auto(u32, u32);
 
 test "an ordered map iterates in key order" {
-    const gpa = std.testing.allocator;
+    const gpa = testing.allocator;
 
     // The map grows, so every call that can allocate takes the allocator.
     var scores: Scores = .empty;
@@ -24,19 +25,19 @@ test "an ordered map iterates in key order" {
     var previous: ?u32 = null;
     var seen: usize = 0;
     while (it.next()) |entry| {
-        if (previous) |key| try std.testing.expect(key < entry.key_ptr.*);
+        if (previous) |key| try testing.expect(key < entry.key_ptr.*);
         previous = entry.key_ptr.*;
         seen += 1;
     }
 
-    try std.testing.expectEqual(3, seen);
-    try std.testing.expectEqual(4, scores.get(10).?);
-    try std.testing.expectEqual(null, scores.get(15));
-    try std.testing.expect(scores.remove(gpa, 30));
+    try testing.expectEqual(3, seen);
+    try testing.expectEqual(4, scores.get(10).?);
+    try testing.expectEqual(null, scores.get(15));
+    try testing.expect(scores.remove(gpa, 30));
 }
 
 test "string keys keep their order too" {
-    const gpa = std.testing.allocator;
+    const gpa = testing.allocator;
 
     var files: btree.String(u32) = .empty;
     defer files.clearAndFree(gpa);
@@ -48,14 +49,14 @@ test "string keys keep their order too" {
     try files.put(gpa, "build.zig", 30);
 
     var it = files.iterator();
-    try std.testing.expectEqualStrings("build.zig", it.next().?.key_ptr.*);
-    try std.testing.expectEqualStrings("src/btree.zig", it.next().?.key_ptr.*);
-    try std.testing.expectEqualStrings("src/btree/map.zig", it.next().?.key_ptr.*);
-    try std.testing.expectEqual(null, it.next());
+    try testing.expectEqualStrings("build.zig", it.next().?.key_ptr.*);
+    try testing.expectEqualStrings("src/btree.zig", it.next().?.key_ptr.*);
+    try testing.expectEqualStrings("src/btree/map.zig", it.next().?.key_ptr.*);
+    try testing.expectEqual(null, it.next());
 
     // Start anywhere in the order: everything from "src/" upward.
     var tail = files.iteratorFrom("src/", true);
-    try std.testing.expectEqualStrings("src/btree.zig", tail.next().?.key_ptr.*);
-    try std.testing.expectEqualStrings("src/btree/map.zig", tail.next().?.key_ptr.*);
-    try std.testing.expectEqual(null, tail.next());
+    try testing.expectEqualStrings("src/btree.zig", tail.next().?.key_ptr.*);
+    try testing.expectEqualStrings("src/btree/map.zig", tail.next().?.key_ptr.*);
+    try testing.expectEqual(null, tail.next());
 }

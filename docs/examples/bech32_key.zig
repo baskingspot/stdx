@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing = std.testing;
 
 const bech32 = @import("stdx").bech32;
 
@@ -8,13 +9,13 @@ test "a key round-trips through its string" {
     const key = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33 };
     var buf: [128]u8 = undefined;
     const text = try bech32.encode(&buf, "age", &key);
-    try std.testing.expectStringStartsWith(text, "age1");
+    try testing.expectStringStartsWith(text, "age1");
 
     var hrp_buf: [16]u8 = undefined;
     var decoded_key: [key.len]u8 = undefined;
     const decoded = try bech32.decode(&hrp_buf, &decoded_key, text);
-    try std.testing.expectEqualStrings("age", decoded.hrp);
-    try std.testing.expectEqualSlices(u8, &key, decoded.data);
+    try testing.expectEqualStrings("age", decoded.hrp);
+    try testing.expectEqualSlices(u8, &key, decoded.data);
 }
 
 // An uppercase HRP writes an uppercase string, which is how age spells an
@@ -23,13 +24,13 @@ test "an uppercase HRP writes an uppercase string" {
     const key = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF };
     var buf: [128]u8 = undefined;
     const text = try bech32.encode(&buf, "AGE-SECRET-KEY-", &key);
-    try std.testing.expectStringStartsWith(text, "AGE-SECRET-KEY-1");
+    try testing.expectStringStartsWith(text, "AGE-SECRET-KEY-1");
 
     var hrp_buf: [32]u8 = undefined;
     var decoded_key: [key.len]u8 = undefined;
     const decoded = try bech32.decode(&hrp_buf, &decoded_key, text);
-    try std.testing.expectEqualStrings("AGE-SECRET-KEY-", decoded.hrp);
-    try std.testing.expectEqualSlices(u8, &key, decoded.data);
+    try testing.expectEqualStrings("AGE-SECRET-KEY-", decoded.hrp);
+    try testing.expectEqualSlices(u8, &key, decoded.data);
 }
 
 // A checksum mismatch is rejected before the caller reads the bytes.
@@ -42,7 +43,7 @@ test "a typo is rejected" {
 
     var hrp_buf: [16]u8 = undefined;
     var key: [1]u8 = undefined;
-    try std.testing.expectError(
+    try testing.expectError(
         error.InvalidChecksum,
         bech32.decode(&hrp_buf, &key, broken[0..text.len]),
     );

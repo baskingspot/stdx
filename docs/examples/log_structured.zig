@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+const testing = std.testing;
 
 const stdx = @import("stdx");
 const logx = stdx.log;
@@ -17,11 +18,11 @@ test "log structured entries and share one tick timestamp" {
     var out: Io.Writer = .fixed(&out_buf);
 
     var logger: AppLog = undefined;
-    try logger.init(std.testing.allocator, std.testing.io, 8, .{
+    try logger.init(testing.allocator, testing.io, 8, .{
         .sink = &out,
         .level = .info,
     });
-    defer logger.deinit(std.testing.allocator);
+    defer logger.deinit(testing.allocator);
 
     // Compute the monotonic-to-wall offset once at startup. Any loop that reads
     // CLOCK_MONOTONIC once per tick (such as `timex.CachedClock(.awake)` or
@@ -41,10 +42,10 @@ test "log structured entries and share one tick timestamp" {
 
     logger.drain();
     const written = out.buffered();
-    try std.testing.expect(
+    try testing.expect(
         std.mem.find(u8, written, "\"message\":\"listening\",\"port\":5432") != null,
     );
-    try std.testing.expect(std.mem.find(u8, written, "\"user\":\"bad\\u0000\"") != null);
-    try std.testing.expect(std.mem.find(u8, written, "ignored") == null);
-    try std.testing.expectEqual(0, logger.dropped());
+    try testing.expect(std.mem.find(u8, written, "\"user\":\"bad\\u0000\"") != null);
+    try testing.expect(std.mem.find(u8, written, "ignored") == null);
+    try testing.expectEqual(0, logger.dropped());
 }
