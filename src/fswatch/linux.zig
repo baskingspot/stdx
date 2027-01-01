@@ -636,24 +636,14 @@ pub const Backend = struct {
     fn removeWatch(self: *Backend, wd: i32) bool {
         const removed = self.watches.fetchRemove(wd) orelse return false;
         _ = self.paths.remove(removed.value.path);
-        var valid = true;
-        if (removed.value.path.len > 0) {
-            if (self.paths.get(parentPath(removed.value.path))) |parent_wd| {
-                if (self.watches.getPtr(parent_wd)) |parent| {
-                    if (parent.children > 0) {
-                        parent.children -= 1;
-                    } else {
-                        valid = false;
-                    }
-                } else {
-                    valid = false;
-                }
-            } else {
-                valid = false;
-            }
-        }
-        if (removed.value.path.len > 0) self.gpa.free(removed.value.path);
-        return valid;
+        const path = removed.value.path;
+        if (path.len == 0) return false;
+        defer self.gpa.free(path);
+        const parent_wd = self.paths.get(parentPath(path)) orelse return false;
+        const parent = self.watches.getPtr(parent_wd) orelse return false;
+        if (parent.children == 0) return false;
+        parent.children -= 1;
+        return true;
     }
 
     fn freeWatches(self: *Backend) void {
@@ -1027,7 +1017,11 @@ test "vanished adoption target leaves no watch or descriptor" {
         try testing.expect(!backend.queue.pending());
         try testing.expectEqual(baseline + 1, try openFdCount());
         try testing.expect(
-            backend.handleNamedEvent(backend.root_wd, linux.IN.CREATE | linux.IN.ISDIR, "ghost") == .ok,
+            backend.handleNamedEvent(
+                backend.root_wd,
+                linux.IN.CREATE | linux.IN.ISDIR,
+                "ghost",
+            ) == .ok,
         );
         const ghost_batch = backend.queue.take() orelse return error.TestUnexpectedResult;
         switch (ghost_batch) {
