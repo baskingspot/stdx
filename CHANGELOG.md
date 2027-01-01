@@ -7,6 +7,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Added
 
+- `bounded_array_hash_map` adds `orderedRemoveMany` to remove keys from an iterator without changing the order of the remaining entries.
 - `fswatch.Watcher` watches one directory tree on Linux or macOS. Use `next` in a poll loop or `wait` and `waitTimeout` in a cancellable `std.Io` task. `matchesRoot` compares an open directory with the watcher root.
 - `hash.XxHash3_128`: one-shot XXH3-128 for digests that interoperate with libxxhash. `hash(seed, input)` takes an explicit seed, returns the low 64 bits in the low half, and matches `XXH3_128bits_withSeed` from xxHash 0.8.4 on every length route and on unaligned input.
 - `memchr`: exact byte search with `find`, `find2`, `find3`, `rfind`, `rfind2`, `rfind3`, and `count`. `find`, `find2`, `find3`, `rfind`, and `count` reuse `std.mem` or `stdx.mem`; `rfind2` and `rfind3` add compile-time vector reverse scans. A duplicate needle still returns the first or last matching offset.
@@ -18,6 +19,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
+- Bounded sets compact entries at most once per `subtract` or `intersect` call.
 - `sort.radix` skips digits that all items share.
 - `utf8.validate` checks ASCII inputs of 8 to 32 bytes with four word reads and no byte loop.
 - `hash.XxHash3_128`: LLVM builds use NEON on AArch64 and AVX2 or AVX-512F on x86-64 for inputs above 240 bytes. Other targets retain the scalar path.

@@ -138,42 +138,23 @@ pub fn Custom(comptime K: type, comptime Context: type, buffer_capacity: comptim
 
         // --- Storage the algebra reads ---
 
-        /// A walk over the keys in insertion order, for the operations that
-        /// only read. A removal moves the entries after it, so this walk is
-        /// not valid across one.
         const KeyWalk = struct {
-            set: *Self,
-            index: usize,
+            rest: []const K,
 
-            fn next(walk: *KeyWalk) ?K {
-                if (walk.index == walk.set.map.count()) return null;
-                defer walk.index += 1;
-                return walk.set.map.keys()[walk.index];
+            pub fn next(walk: *KeyWalk) ?K {
+                if (walk.rest.len == 0) return null;
+                defer walk.rest = walk.rest[1..];
+                return walk.rest[0];
             }
         };
 
         fn keyWalk(self: *Self) KeyWalk {
-            return .{ .set = self, .index = 0 };
+            return .{ .rest = self.keys() };
         }
 
-        /// A walk over the same keys that stays valid when the key just
-        /// returned is removed, which is what `intersect` and `subtract`
-        /// need. `orderedRemove` compacts the entries forward, so this walk
-        /// goes backwards and never crosses an entry that moved under it.
-        const RemovalWalk = struct {
-            set: *Self,
-            /// One past the next key.
-            index: usize,
-
-            fn next(walk: *RemovalWalk) ?K {
-                if (walk.index == 0) return null;
-                walk.index -= 1;
-                return walk.set.map.keys()[walk.index];
-            }
-        };
-
-        fn removalWalk(self: *Self) RemovalWalk {
-            return .{ .set = self, .index = self.map.count() };
+        fn removeAll(self: *Self, walk: anytype) void {
+            // Even for self-subtraction, the map moves no key until the walk ends.
+            self.map.orderedRemoveMany(walk);
         }
 
         /// This form never allocates; `Algebra` takes the allocator the
@@ -312,15 +293,16 @@ pub const Growing = struct {
 
             // --- Storage the algebra reads ---
 
-            /// The read-only walk. `remove` marks a slot and moves nothing
-            /// else, so it stays valid when the key just returned is removed,
-            /// which is what `intersect` and `subtract` need: one walk serves
-            /// both halves of the algebra's protocol.
-            fn keyWalk(self: *Self) KeyIterator {
+            const KeyWalk = KeyIterator;
+
+            fn keyWalk(self: *Self) KeyWalk {
                 return self.keys();
             }
 
-            const removalWalk = keyWalk;
+            fn removeAll(self: *Self, walk: anytype) void {
+                // A removal leaves the other slots in place, so the walk stays valid.
+                while (walk.next()) |key| _ = self.remove(key);
+            }
 
             /// This form allocates, so the algebra hands it the allocator.
             const allocates = true;
@@ -335,7 +317,7 @@ pub const Growing = struct {
 };
 
 /// The set algebra, written once for both storage forms. `S` provides
-/// `count`, `contains`, `remove`, `add`, `keyWalk`, `AddError`, and
+/// `count`, `contains`, `removeAll`, `add`, `keyWalk`, `AddError`, and
 /// `allocates`; nothing below reads the storage, so the bounded and growing
 /// sets answer identically by construction.
 fn Algebra(comptime S: type) type {
@@ -361,15 +343,26 @@ fn Algebra(comptime S: type) type {
         }
 
         pub fn subtract(self: *S, other: *S) void {
-            var walk = other.removalWalk();
-            while (walk.next()) |key| _ = self.remove(key);
+            var walk = other.keyWalk();
+            self.removeAll(&walk);
         }
 
-        pub fn intersect(self: *S, other: *S) void {
-            var walk = self.removalWalk();
-            while (walk.next()) |key| {
-                if (!other.contains(key)) _ = self.remove(key);
+        const Difference = struct {
+            walk: S.KeyWalk,
+            other: *S,
+
+            pub fn next(diff: *Difference) ?K {
+                while (diff.walk.next()) |key| {
+                    if (!diff.other.contains(key)) return key;
+                }
+                return null;
             }
+        };
+
+        pub fn intersect(self: *S, other: *S) void {
+            if (self == other) return;
+            var diff: Difference = .{ .walk = self.keyWalk(), .other = other };
+            self.removeAll(&diff);
         }
 
         pub fn subsetOf(self: *S, other: *S) bool {
@@ -444,6 +437,46 @@ test "subtract" {
     try testing.expect(a.contains(3));
     // other side untouched.
     try testing.expect(b.contains(2));
+}
+
+test "bounded subtraction and intersection preserve order under collisions" {
+    // The two sets disagree about equality. Subtraction probes self,
+    // while intersection probes other. Every key starts in the last slot.
+    const Context = struct {
+        const Self = @This();
+        mask: u8,
+
+        pub fn hash(_: Self, _: u8) u32 {
+            return 0xffff_ffff;
+        }
+
+        pub fn eql(ctx: Self, a: u8, b: u8) bool {
+            return a & ctx.mask == b & ctx.mask;
+        }
+    };
+    const Set = Custom(u8, Context, 8);
+    var exact: Set = .initContext(.{ .mask = 0xff });
+    var masked: Set = .initContext(.{ .mask = 7 });
+    for ([_]u8{ 9, 4, 1, 10, 3, 0, 7, 8 }) |key| _ = try exact.add(key);
+    for ([_]u8{ 2, 1, 5, 0 }) |key| _ = try masked.add(key);
+
+    var difference = exact;
+    difference.subtract(&masked);
+    try testing.expectEqualSlices(u8, &.{ 9, 4, 10, 3, 7, 8 }, difference.keys());
+    try testing.expect(!difference.contains(1));
+    for (difference.keys()) |key| try testing.expect(difference.contains(key));
+
+    var common = exact;
+    common.intersect(&masked);
+    try testing.expectEqualSlices(u8, &.{ 9, 1, 10, 0, 8 }, common.keys());
+    try testing.expect(!common.contains(4));
+    for (common.keys()) |key| try testing.expect(common.contains(key));
+    try testing.expectEqualSlices(u8, &.{ 2, 1, 5, 0 }, masked.keys());
+
+    // Several distinct keys in exact remove the same key from masked.
+    masked.subtract(&exact);
+    try testing.expectEqualSlices(u8, &.{5}, masked.keys());
+    try testing.expect(masked.contains(13));
 }
 
 test "subsetOf, supersetOf, disjointWith" {
@@ -633,6 +666,26 @@ fn expectSameContents(bounded: *Auto(u32, 16), growing: *Growing.Auto(u32)) !voi
     mem.sort(u32, growing_keys[0..len], {}, sort.asc(u32));
 
     try testing.expectEqualSlices(u32, bounded_keys[0..bounded_len], growing_keys[0..len]);
+}
+
+test "self-intersection and self-subtraction" {
+    var bounded: Auto(u32, 16) = .empty;
+    var growing: Growing.Auto(u32) = .empty;
+    defer growing.deinit(testing.allocator);
+    try fillBoth(&bounded, &growing, &agreement_keys);
+
+    bounded.intersect(&bounded);
+    growing.intersect(&growing);
+    try testing.expectEqualSlices(u32, &agreement_keys, bounded.keys());
+    try expectSameContents(&bounded, &growing);
+
+    bounded.subtract(&bounded);
+    growing.subtract(&growing);
+    try testing.expectEqual(0, bounded.count());
+    try expectSameContents(&bounded, &growing);
+    try fillBoth(&bounded, &growing, &agreement_keys);
+    try testing.expectEqualSlices(u32, &agreement_keys, bounded.keys());
+    try expectSameContents(&bounded, &growing);
 }
 
 test "Growing and Custom answer identically" {

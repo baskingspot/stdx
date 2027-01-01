@@ -274,6 +274,8 @@ A queue made with `.empty` has an undefined context. If the comparison reads the
 
 `bounded_array_hash_map` is the data structure of `std.AutoArrayHashMapUnmanaged` with a fixed capacity. Entries keep their insertion order. Use `Auto` for keys that `std.hash.autoHash` accepts and `String` for `[]const u8` keys.
 
+`orderedRemoveMany` takes an iterator whose `next` method returns `?K`. It ignores absent and repeated keys. The iterator can read the original key slice but must not query or modify the map.
+
 ```zig
 {{ load_data(path="examples/containers_bounded_map.zig", format="plain") | trim_end }}
 ```

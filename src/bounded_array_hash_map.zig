@@ -464,6 +464,38 @@ pub fn Custom(
             return self.removeByKey(key, .ordered);
         }
 
+        /// Remove the keys that `key_iterator.next()` returns as `?K`.
+        /// Ignore absent keys and duplicates. Survivors keep their order.
+        /// The iterator can read the original `keys()` slice, but must not
+        /// query or change the map. The index changes before the entries move.
+        pub fn orderedRemoveMany(self: *Self, key_iterator: anytype) void {
+            var first = self.len;
+            var remaining = self.len;
+            while (key_iterator.next()) |key| {
+                const slot = self.getSlotByKey(key) orelse continue;
+                const entry_index: Index = @intCast(self.index_buffer[slot].entry_index);
+                first = @min(first, entry_index);
+                self.removeSlot(slot);
+                remaining -= 1;
+            }
+
+            // The index tells us which entries survived. Each move targets
+            // an earlier entry, so no slot can acquire an unread index.
+            var write = first;
+            var read = first;
+            while (write < remaining) {
+                read += 1;
+                assert(read < self.len);
+                const slot = self.getSlotByIndex(read) orelse continue;
+                self.index_buffer[slot].entry_index = @intCast(write);
+                self.key_buffer[write] = self.key_buffer[read];
+                self.value_buffer[write] = self.value_buffer[read];
+                self.hash_buffer[write] = self.hash_buffer[read];
+                write += 1;
+            }
+            self.len = remaining;
+        }
+
         /// Remove `key` by moving the last entry into its position. O(1), but
         /// the order of the remaining entries changes: the last entry takes
         /// the removed entry's position. Returns false when `key` is absent.
@@ -504,9 +536,8 @@ pub fn Custom(
             unreachable;
         }
 
-        /// The index slot holding the entry at `entry_index`. Asserts the
-        /// entry is indexed; used to re-point slots when entries move.
-        fn getSlotByIndex(self: *const Self, entry_index: Index) usize {
+        /// A bulk removal can leave an entry without a slot until compaction.
+        fn getSlotByIndex(self: *const Self, entry_index: Index) ?usize {
             const h = self.hash_buffer[entry_index];
             const start_index: usize = h;
             const end_index = start_index +% index_len;
@@ -520,17 +551,15 @@ pub fn Custom(
                 const slot = constrainIndex(index);
                 const slot_data = self.index_buffer[slot];
 
-                // If this assert fails, the entry was not in the index.
-                assert(!slot_data.isEmpty());
-                assert(slot_data.distance_from_start_index >= distance);
-
+                if (slot_data.isEmpty() or slot_data.distance_from_start_index < distance)
+                    return null;
                 if (slot_data.entry_index == entry_index) return slot;
             }
             unreachable;
         }
 
         fn updateEntryIndex(self: *Self, old_entry_index: Index, new_entry_index: Index) void {
-            const slot = self.getSlotByIndex(old_entry_index);
+            const slot = self.getSlotByIndex(old_entry_index).?;
             self.index_buffer[slot].entry_index = @intCast(new_entry_index);
         }
 
@@ -749,6 +778,27 @@ test "orderedRemove" {
     // The map is reusable after emptying.
     try map.put(5, 50);
     try testing.expectEqual(@as(?u32, 50), map.get(5));
+}
+
+test "orderedRemoveMany" {
+    var map: String(u32, 6) = .init;
+    const keys = [_][]const u8{ "one", "two", "three", "four", "five", "six" };
+    for (keys, 1..) |key, value| try map.put(key, @intCast(value));
+
+    var removals = mem.tokenizeScalar(u8, "six two absent two four", ' ');
+    map.orderedRemoveMany(&removals);
+    try testing.expectEqualSlices(u32, &.{ 1, 3, 5 }, map.values());
+    for (keys, 0..) |key, i| {
+        if (i % 2 == 0) {
+            try testing.expectEqualStrings(key, map.keys()[i / 2]);
+            try testing.expectEqual(i + 1, map.get(key).?);
+        } else {
+            try testing.expect(!map.contains(key));
+            try map.put(key, @intCast(i + 1));
+        }
+    }
+    try testing.expectEqualSlices(u32, &.{ 1, 3, 5, 2, 4, 6 }, map.values());
+    for (keys, 1..) |key, value| try testing.expectEqual(value, map.get(key).?);
 }
 
 test "swapRemove" {

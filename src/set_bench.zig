@@ -1,10 +1,61 @@
-//! The set module's benchmarks: the allocator-backed form, which is the one
-//! with the interesting costs. The bounded form stores what
-//! `bounded_array_hash_map.Auto` stores, and its rows are that module's.
+//! In-place algebra on bounded sets and allocation and lookup on growing sets.
+
+const std = @import("std");
+const comptimePrint = std.fmt.comptimePrint;
 
 const stdx = @import("stdx");
 const set = stdx.set;
 const testingx = @import("testingx");
+
+const Operation = enum { subtract, intersect };
+const Remove = enum { half, first, none, all };
+
+fn Bounded(comptime n: u32, comptime op: Operation, comptime remove: Remove) type {
+    return struct {
+        fn run(b: *testingx.B) !void {
+            var original: set.Auto(u32, n) = .empty;
+            var other: set.Auto(u32, n) = .empty;
+            for (0..n) |i| {
+                const key: u32 = @intCast(i);
+                _ = original.addAssumeCapacity(key);
+                const drop = switch (remove) {
+                    .half => key % 2 == 0,
+                    .first => key == 0,
+                    .none => false,
+                    .all => true,
+                };
+                if (drop == (op == .subtract)) _ = other.addAssumeCapacity(key);
+            }
+            if (remove == .none and op == .subtract) _ = other.addAssumeCapacity(n);
+
+            while (try b.loop()) {
+                b.stopTimer();
+                var current = original;
+                b.startTimer();
+                switch (op) {
+                    .subtract => current.subtract(b.blackBox(&other)),
+                    .intersect => current.intersect(b.blackBox(&other)),
+                }
+                b.keepAlive(&current);
+            }
+        }
+    };
+}
+
+/// The half rows remove alternate keys. The controls cover a single long
+/// shift, no deletions and no survivors. Each row excludes the reset copy.
+pub fn benchmarkBoundedSet(b: *testingx.B) !void {
+    inline for (.{ Operation.subtract, Operation.intersect }) |op| {
+        inline for (.{ 16, 256, 1024, 4096, 16384 }) |n| {
+            const name = comptimePrint("{t}/half/{d}", .{ op, n });
+            _ = try b.run(name, Bounded(n, op, .half).run);
+        }
+        inline for (.{ Remove.first, Remove.none, Remove.all }) |remove| {
+            const name = @tagName(op) ++ "/" ++ @tagName(remove) ++ "/1024";
+            _ = try b.run(name, Bounded(1024, op, remove).run);
+        }
+    }
+}
 
 /// 3000 keys, the same workload the map suite probes at small size, so the
 /// two files stay comparable.
