@@ -32,8 +32,8 @@ pub const InitError = Io.Dir.OpenError || native.InitError || error{
     RootChanged,
 };
 
-/// The native descriptor failed. Reopen the watcher before the next scan.
-pub const NextError = error{ReadFailed};
+pub const NextError = Io.Cancelable || error{ReadFailed};
+pub const WaitError = NextError || Io.ConcurrentError;
 
 /// A single consumer owns the watcher. Calls must not overlap. The allocator
 /// and the native Io implementation must outlive the watcher.
@@ -51,6 +51,7 @@ pub const Watcher = struct {
     pub fn init(gpa: Allocator, io: Io, root: [:0]const u8, options: Options) InitError!Watcher {
         if (!Io.Dir.path.isAbsolute(root)) return error.InvalidRoot;
         if (std.mem.findScalar(u8, root, 0) != null) return error.InvalidRoot;
+        try io.checkCancel();
         const path = try gpa.dupeSentinel(u8, root, 0);
         errdefer gpa.free(path);
         const dir: Io.Dir = try .openDirAbsolute(io, path, .{ .iterate = true });
@@ -58,6 +59,7 @@ pub const Watcher = struct {
         const identity = identify(.{ .handle = dir.handle }) orelse return error.RootUnavailable;
         var backend = try native.Backend.init(gpa, io, dir, path, options);
         errdefer backend.deinit();
+        try io.checkCancel();
         if (!identity.matches(path)) return error.RootChanged;
         return .{
             .gpa = gpa,
@@ -108,10 +110,67 @@ pub const Watcher = struct {
     /// Finish each batch before the next call, which invalidates its slices.
     /// After an error discard this watcher and establish coverage anew.
     pub fn next(self: *Watcher) NextError!?Batch {
+        try self.io.checkCancel();
         if (!self.checkRoot()) return .root_changed;
         const batch = try self.backend.next() orelse return null;
         if (batch == .root_changed) self.detached = true;
         return batch;
+    }
+
+    /// Wait for a batch with the Io from `init`. Cancellation ends the
+    /// watch task. Use `defer watcher.deinit()` in that task.
+    pub fn wait(self: *Watcher) WaitError!Batch {
+        return self.waitTimeout(.none) catch |err| switch (err) {
+            error.Timeout => unreachable,
+            else => |e| return e,
+        };
+    }
+
+    /// Like `wait`, but limit the idle wait. After `error.Timeout` the
+    /// watcher remains usable. The timeout does not limit registration work.
+    /// As with `next`, finish the previous batch before this call.
+    pub fn waitTimeout(self: *Watcher, timeout: Io.Timeout) (WaitError || Io.Timeout.Error)!Batch {
+        const deadline = timeout.toTimestamp(self.io);
+        while (true) {
+            if (try self.next()) |batch| return batch;
+            // Even a quiet stream can lose its root. A finite timeout also
+            // selects poll rather than a direct nonblocking read in Io.Threaded.
+            var interval: Io.Clock.Duration = .{ .clock = .awake, .raw = .fromSeconds(1) };
+            if (deadline) |end| {
+                const remaining = end.durationFromNow(self.io);
+                if (remaining.raw.toNanoseconds() <= 0) return error.Timeout;
+                if (remaining.raw.toNanoseconds() < interval.raw.toNanoseconds()) {
+                    interval = remaining;
+                }
+            }
+            try self.waitRead(interval);
+        }
+    }
+
+    fn waitRead(self: *Watcher, interval: Io.Clock.Duration) WaitError!void {
+        var wake: [1]u8 = undefined;
+        const buffer: []u8 = if (builtin.os.tag == .linux) self.backend.buffer else &wake;
+        const buffers = [_][]u8{buffer};
+        var storage: [1]Io.Operation.Storage = undefined;
+        var ops: Io.Batch = .init(&storage);
+        ops.addAt(0, .{ .file_read_streaming = .{
+            .file = .{ .handle = self.readinessFd(), .flags = .{ .nonblocking = true } },
+            .data = &buffers,
+        } });
+        // A read can win a race with the timer. Reap it before the stack
+        // storage expires and never discard a completed inotify read.
+        const result = ops.awaitConcurrent(self.io, .{ .duration = interval });
+        ops.cancel(self.io);
+        result catch |err| switch (err) {
+            error.Timeout => {},
+            else => |e| return e,
+        };
+        const completion = ops.next() orelse return;
+        const len = completion.result.file_read_streaming catch |err| switch (err) {
+            error.WouldBlock => return error.ConcurrencyUnavailable,
+            else => return error.ReadFailed,
+        };
+        if (builtin.os.tag == .linux and len != 0) try self.backend.acceptRead(len);
     }
 };
 
@@ -209,4 +268,59 @@ test "a replacement before init passes checkRoot but differs from the scanner ro
     try tmp.dir.rename("tree", tmp.dir, "new", io);
     try testing.expect(!watcher.checkRoot());
     try testing.expect(watcher.matchesRoot(replacement));
+}
+
+test "cancel an idle stream without a filesystem wakeup" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(path);
+    const Task = struct {
+        fn run(root: [:0]const u8, ready: *Io.Event) !void {
+            var watcher: Watcher = try .init(testing.allocator, testing.io, root, .default);
+            defer watcher.deinit();
+            ready.set(testing.io);
+            while (true) switch (try watcher.wait()) {
+                .changes, .rescan => continue,
+                else => return error.UnexpectedRootLoss,
+            };
+        }
+    };
+    var ready: Io.Event = .unset;
+    var future = try io.concurrent(Task.run, .{ path, &ready });
+    defer _ = future.cancel(io) catch {};
+    try ready.waitTimeout(io, .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } });
+    try io.sleep(.fromMilliseconds(20), .awake);
+    try testing.expectError(error.Canceled, future.cancel(io));
+}
+
+test "a timed out wait can receive a later edit" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(path);
+    var watcher: Watcher = try .init(testing.allocator, io, path, .default);
+    defer watcher.deinit();
+    const short: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(10) } };
+    try testing.expectError(error.Timeout, watcher.waitTimeout(short));
+    const Task = struct {
+        fn write(dir: Io.Dir) !void {
+            try testing.io.sleep(.fromMilliseconds(25), .awake);
+            try dir.writeFile(testing.io, .{ .sub_path = "edit", .data = "x" });
+        }
+    };
+    var future = try io.concurrent(Task.write, .{tmp.dir});
+    defer _ = future.cancel(io) catch {};
+    const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
+    const deadline = timeout.toDeadline(io);
+    while (true) switch (try watcher.waitTimeout(deadline)) {
+        .changes => |changes| for (changes) |change| switch (change) {
+            .path => |name| if (std.mem.eql(u8, name, "edit")) return future.await(io),
+            .subtree => {},
+        },
+        .rescan => continue,
+        else => return error.UnexpectedRootLoss,
+    };
 }

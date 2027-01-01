@@ -49,7 +49,7 @@ const dir_buffer_size: u32 = 32 * 1024;
 /// Errors from starting or extending native coverage. The runtime maps any
 /// failure during incremental adoption to `.rebuild`; `init` returns the
 /// error to the caller.
-pub const InitError = error{
+pub const InitError = Io.Cancelable || error{
     OutOfMemory,
     /// The watch table would exceed `Options.max_dirs`.
     DirectoryBudgetExceeded,
@@ -70,7 +70,7 @@ pub const InitError = error{
     WatchFailed,
 };
 
-pub const NextError = error{ReadFailed};
+pub const NextError = Io.Cancelable || error{ReadFailed};
 
 const InstallError = InitError;
 
@@ -94,6 +94,7 @@ const EventResult = enum { ok, stop };
 
 pub const Backend = struct {
     gpa: Allocator,
+    io: Io,
     root_fd: posix.fd_t,
     inotify_fd: posix.fd_t,
     root_wd: i32,
@@ -110,7 +111,6 @@ pub const Backend = struct {
         path: [:0]const u8,
         options: core.Options,
     ) InitError!Backend {
-        _ = io;
         _ = path;
         const inotify_fd = try createInotify();
         errdefer closeFd(inotify_fd);
@@ -124,6 +124,7 @@ pub const Backend = struct {
         errdefer queue.deinit();
         var self: Backend = .{
             .gpa = gpa,
+            .io = io,
             .root_fd = root.handle,
             .inotify_fd = inotify_fd,
             .root_wd = -1,
@@ -166,7 +167,9 @@ pub const Backend = struct {
             const bytes_read: usize = rc;
             if (bytes_read == 0) return self.queue.take();
             if (bytes_read > self.buffer.len) return error.ReadFailed;
-            if (self.processBuffer(self.buffer[0..bytes_read]) == .stop) return self.queue.take();
+            if (try self.processBuffer(self.buffer[0..bytes_read]) == .stop) {
+                return self.queue.take();
+            }
             if (self.queue.pending()) return self.queue.take();
         }
         // Continuous internal-only churn must not trap the caller. Native coverage
@@ -188,7 +191,12 @@ pub const Backend = struct {
         };
     }
 
-    fn processBuffer(self: *Backend, bytes: []const u8) EventResult {
+    pub fn acceptRead(self: *Backend, len: usize) Io.Cancelable!void {
+        _ = try self.processBuffer(self.buffer[0..len]);
+    }
+
+    fn processBuffer(self: *Backend, bytes: []const u8) Io.Cancelable!EventResult {
+        errdefer self.queue.lose(.rebuild);
         const header_bytes = @sizeOf(linux.inotify_event);
         var offset: usize = 0;
         while (offset < bytes.len) {
@@ -227,7 +235,7 @@ pub const Backend = struct {
                     self.queue.lose(.rebuild);
                     return .stop;
                 };
-                if (self.handleNamedEvent(wd, mask, name) == .stop) return .stop;
+                if (try self.handleNamedEvent(wd, mask, name) == .stop) return .stop;
             }
         }
         return .ok;
@@ -295,7 +303,12 @@ pub const Backend = struct {
         return .ok;
     }
 
-    fn handleNamedEvent(self: *Backend, wd: i32, mask: u32, name: []const u8) EventResult {
+    fn handleNamedEvent(
+        self: *Backend,
+        wd: i32,
+        mask: u32,
+        name: []const u8,
+    ) Io.Cancelable!EventResult {
         const lost_mask = linux.IN.IGNORED |
             linux.IN.Q_OVERFLOW |
             linux.IN.UNMOUNT |
@@ -320,7 +333,8 @@ pub const Backend = struct {
             return .ok;
         }
         if ((mask & (linux.IN.CREATE | linux.IN.MOVED_TO)) != 0) {
-            self.adoptPath(target) catch {
+            self.adoptPath(target) catch |err| {
+                if (err == error.Canceled) return error.Canceled;
                 self.queue.lose(.rebuild);
                 return .stop;
             };
@@ -363,6 +377,7 @@ pub const Backend = struct {
         try self.enumerateDir(start_fd, start_rel, &pending);
         while (pending.pop()) |rel| {
             defer self.gpa.free(rel);
+            try self.io.checkCancel();
             const fd = self.openRelativeOwned(rel) catch |err| switch (err) {
                 error.FileNotFound, error.NotDir, error.SymLinkLoop => continue,
                 else => return err,
@@ -512,6 +527,7 @@ pub const Backend = struct {
         if (linux.errno(seek_rc) != .SUCCESS) return error.WatchFailed;
         var dir_buf: [dir_buffer_size]u8 align(@alignOf(linux.dirent64)) = undefined;
         while (true) {
+            try self.io.checkCancel();
             const rc = linux.getdents64(fd, dir_buf[0..].ptr, dir_buffer_size);
             switch (linux.errno(rc)) {
                 .SUCCESS => {},
@@ -1017,7 +1033,7 @@ test "vanished adoption target leaves no watch or descriptor" {
         try testing.expect(!backend.queue.pending());
         try testing.expectEqual(baseline + 1, try openFdCount());
         try testing.expect(
-            backend.handleNamedEvent(
+            try backend.handleNamedEvent(
                 backend.root_wd,
                 linux.IN.CREATE | linux.IN.ISDIR,
                 "ghost",
@@ -1134,7 +1150,7 @@ test "malformed and overflow records latch rebuild" {
     try expectDrained(&backend);
 
     var truncated: [8]u8 = @splat(0);
-    try testing.expect(backend.processBuffer(&truncated) == .stop);
+    try testing.expect(try backend.processBuffer(&truncated) == .stop);
     try testing.expect(backend.queue.take().? == .rebuild);
     backend.deinit();
     backend = try .init(testing.allocator, io, root, "/", testOptions(8));
@@ -1144,7 +1160,7 @@ test "malformed and overflow records latch rebuild" {
     mem.writeInt(u32, overflow[0..4], @bitCast(@as(i32, -1)), .native);
     mem.writeInt(u32, overflow[4..8], linux.IN.Q_OVERFLOW, .native);
     mem.writeInt(u32, overflow[12..16], 0, .native);
-    try testing.expect(backend.processBuffer(&overflow) == .stop);
+    try testing.expect(try backend.processBuffer(&overflow) == .stop);
     try testing.expect(backend.queue.take().? == .rebuild);
 }
 
@@ -1191,4 +1207,43 @@ test "an internal symlink never admits the target, even after a directory swap" 
     try testing.expect(!seen.rebuild and !seen.rescan and !seen.root_changed);
     try tmp.dir.writeFile(io, .{ .sub_path = "outside/deep/file", .data = "ignored" });
     try expectDrained(&backend);
+}
+
+test "cancellation releases partial registration and invalidates partial adoption" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "a/b/c");
+    const root = try tmp.dir.openDir(io, ".", .{ .iterate = true });
+    defer root.close(io);
+    const fd_count = try openFdCount();
+    const Stop = struct {
+        const Self = @This();
+        remaining: usize,
+
+        fn check(context: ?*anyopaque) Io.Cancelable!void {
+            const stop: *Self = @ptrCast(@alignCast(context.?));
+            if (stop.remaining == 0) return error.Canceled;
+            stop.remaining -= 1;
+        }
+    };
+    var stop: Stop = .{ .remaining = 3 };
+    var table = io.vtable.*;
+    table.checkCancel = Stop.check;
+    const controlled: Io = .{ .vtable = &table, .userdata = &stop };
+    try testing.expectError(
+        error.Canceled,
+        Backend.init(testing.allocator, controlled, root, "/", testOptions(32)),
+    );
+    try testing.expectEqual(fd_count, try openFdCount());
+    {
+        var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(32));
+        defer backend.deinit();
+        try root.createDirPath(io, "new/sub/child");
+        stop.remaining = 3;
+        backend.io = controlled;
+        try testing.expectError(error.Canceled, backend.next());
+        try testing.expect((try backend.next()).? == .rebuild);
+    }
+    try testing.expectEqual(fd_count, try openFdCount());
 }

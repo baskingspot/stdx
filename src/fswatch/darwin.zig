@@ -52,7 +52,7 @@ const o_nonblock: c_int = 0x0004;
 const f_getpath: c_int = 50;
 
 /// Failures from stream setup and root path resolution.
-pub const InitError = Allocator.Error || error{
+pub const InitError = Io.Cancelable || Allocator.Error || error{
     /// The CoreServices framework or a required symbol did not load.
     CoreServicesUnavailable,
     /// `F_GETPATH` on the borrowed root descriptor failed.
@@ -318,7 +318,10 @@ fn collectAliases(state: *State, io: Io, root: Io.Dir, path: [:0]const u8) InitE
     try addAlias(state, path);
     var real_buffer: [posix.PATH_MAX]u8 = undefined;
     // `realPath` is only a mapping alias; F_GETPATH already anchors the root.
-    const real_len = root.realPath(io, &real_buffer) catch 0;
+    const real_len = root.realPath(io, &real_buffer) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        else => 0,
+    };
     if (real_len > 0) try addAlias(state, real_buffer[0..real_len]);
 }
 
