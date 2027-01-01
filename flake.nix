@@ -38,33 +38,35 @@
           ];
         in
         {
-          devShells.default = pkgs.mkShell {
-            inputsFrom = [
-              config.devShells.base
-              config.devShells.shed
-              config.devShells.docs
-              config.devShells."zig-0-17"
-            ];
-            packages = project;
-          };
+          devShells = {
+            default = pkgs.mkShell {
+              inputsFrom = [
+                config.devShells.base
+                config.devShells.shed
+                config.devShells.docs
+                config.devShells."zig-0-17"
+              ];
+              packages = project;
+            };
 
-          # The differential oracle for `Duration.parse` needs Go next to Zig.
-          # It is a test-only tool, so it stays out of the default shell.
-          devShells.oracle = pkgs.mkShell {
-            inputsFrom = [ config.devShells."zig-0-17" ];
-            packages = [ pkgs.go ];
-          };
+            # The differential oracle for `Duration.parse` needs Go next to Zig.
+            # It is a test-only tool, so it stays out of the default shell.
+            oracle = pkgs.mkShell {
+              inputsFrom = [ config.devShells."zig-0-17" ];
+              packages = [ pkgs.go ];
+            };
 
-          # The shells the `shell` conformance oracle evaluates its output in.
-          # Test-only, so they stay out of the default shell.
-          devShells.shell-oracle = pkgs.mkShell {
-            inputsFrom = [ config.devShells."zig-0-17" ];
-            packages = [
-              pkgs.bash
-              pkgs.dash
-              pkgs.fish
-              pkgs.zsh
-            ];
+            # The shells the `shell` conformance oracle evaluates its output in.
+            # Test-only, so they stay out of the default shell.
+            shell-oracle = pkgs.mkShell {
+              inputsFrom = [ config.devShells."zig-0-17" ];
+              packages = [
+                pkgs.bash
+                pkgs.dash
+                pkgs.fish
+                pkgs.zsh
+              ];
+            };
           };
         };
     };
