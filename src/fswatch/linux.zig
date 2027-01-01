@@ -34,6 +34,9 @@ const watch_mask: u32 = linux.IN.MODIFY |
     linux.IN.EXCL_UNLINK |
     linux.IN.MASK_ADD;
 
+const moved_from_dir_mask: u32 = linux.IN.MOVED_FROM | linux.IN.ISDIR;
+const moved_to_dir_mask: u32 = linux.IN.MOVED_TO | linux.IN.ISDIR;
+
 const open_dir_flags: linux.O = .{
     .ACCMODE = .RDONLY,
     .DIRECTORY = true,
@@ -85,6 +88,11 @@ const WatchEntry = struct {
 const Identity = struct {
     inode: u64,
     device: u64,
+};
+
+const RenamedWatch = struct {
+    wd: i32,
+    new_path: []u8,
 };
 
 const Pending = std.ArrayList([]u8);
@@ -195,48 +203,79 @@ pub const Backend = struct {
         _ = try self.processBuffer(self.buffer[0..len]);
     }
 
+    const Record = struct {
+        wd: i32,
+        mask: u32,
+        cookie: u32,
+        name: ?[]const u8,
+    };
+
+    fn parseRecord(bytes: []const u8, offset: *usize) ?Record {
+        const header_bytes = @sizeOf(linux.inotify_event);
+        if (bytes.len - offset.* < header_bytes) return null;
+        const header = bytes[offset.*..][0..header_bytes];
+        const wd: i32 = @bitCast(mem.readInt(u32, header[0..4], .native));
+        const mask = mem.readInt(u32, header[4..8], .native);
+        const cookie = mem.readInt(u32, header[8..12], .native);
+        const name_len_u32 = mem.readInt(u32, header[12..16], .native);
+        const name_len: usize = name_len_u32;
+        offset.* += header_bytes;
+        if (name_len > bytes.len - offset.*) return null;
+        if (name_len % 4 != 0) return null;
+        const name_field = bytes[offset.*..][0..name_len];
+        offset.* += name_len;
+        if ((mask & linux.IN.Q_OVERFLOW) != 0) return null;
+        if (wd < 0) return null;
+        if (name_len == 0) return .{ .wd = wd, .mask = mask, .cookie = cookie, .name = null };
+        const name = parseName(name_field) orelse return null;
+        return .{ .wd = wd, .mask = mask, .cookie = cookie, .name = name };
+    }
+
     fn processBuffer(self: *Backend, bytes: []const u8) Io.Cancelable!EventResult {
         errdefer self.queue.lose(.rebuild);
-        const header_bytes = @sizeOf(linux.inotify_event);
         var offset: usize = 0;
         while (offset < bytes.len) {
-            if (bytes.len - offset < header_bytes) {
+            const first = parseRecord(bytes, &offset) orelse {
                 self.queue.lose(.rebuild);
                 return .stop;
+            };
+            if (first.name == null) {
+                if (self.handleSelfEvent(first.wd, first.mask) == .stop) return .stop;
+                continue;
             }
-            const header = bytes[offset..][0..header_bytes];
-            const wd: i32 = @bitCast(mem.readInt(u32, header[0..4], .native));
-            const mask = mem.readInt(u32, header[4..8], .native);
-            const name_len_u32 = mem.readInt(u32, header[12..16], .native);
-            const name_len: usize = name_len_u32;
-            offset += header_bytes;
-            if (name_len > bytes.len - offset) {
-                self.queue.lose(.rebuild);
-                return .stop;
-            }
-            if (name_len % 4 != 0) {
-                self.queue.lose(.rebuild);
-                return .stop;
-            }
-            const name_field = bytes[offset..][0..name_len];
-            offset += name_len;
-            if ((mask & linux.IN.Q_OVERFLOW) != 0) {
-                self.queue.lose(.rebuild);
-                return .stop;
-            }
-            if (wd < 0) {
-                self.queue.lose(.rebuild);
-                return .stop;
-            }
-            if (name_len == 0) {
-                if (self.handleSelfEvent(wd, mask) == .stop) return .stop;
-            } else {
-                const name = parseName(name_field) orelse {
+            const first_name = first.name.?;
+            if (first.mask == moved_from_dir_mask) {
+                const second = parseRecord(bytes, &offset) orelse {
                     self.queue.lose(.rebuild);
                     return .stop;
                 };
-                if (try self.handleNamedEvent(wd, mask, name) == .stop) return .stop;
+                const second_name = second.name orelse {
+                    self.queue.lose(.rebuild);
+                    return .stop;
+                };
+                const third = parseRecord(bytes, &offset) orelse {
+                    self.queue.lose(.rebuild);
+                    return .stop;
+                };
+                if (second.mask != moved_to_dir_mask or
+                    third.name != null or
+                    third.mask != linux.IN.MOVE_SELF or
+                    first.cookie == 0 or
+                    second.cookie != first.cookie or
+                    !try self.handlePairedRename(
+                        first.wd,
+                        first_name,
+                        second.wd,
+                        second_name,
+                        third.wd,
+                    ))
+                {
+                    self.queue.lose(.rebuild);
+                    return .stop;
+                }
+                continue;
             }
+            if (try self.handleNamedEvent(first.wd, first.mask, first_name) == .stop) return .stop;
         }
         return .ok;
     }
@@ -351,6 +390,118 @@ pub const Backend = struct {
         }
         self.queue.push(.{ .path = target });
         return .ok;
+    }
+
+    fn handlePairedRename(
+        self: *Backend,
+        from_wd: i32,
+        old_name: []const u8,
+        to_wd: i32,
+        new_name: []const u8,
+        move_self_wd: i32,
+    ) Io.Cancelable!bool {
+        const from_entry = self.watches.get(from_wd) orelse return false;
+        const to_entry = self.watches.get(to_wd) orelse return false;
+        var old_buf: [posix.PATH_MAX]u8 = undefined;
+        var new_buf: [posix.PATH_MAX]u8 = undefined;
+        const old_target = joinPath(&old_buf, from_entry.path, old_name) catch return false;
+        const new_target = joinPath(&new_buf, to_entry.path, new_name) catch return false;
+        if (pathIsWithin(new_target, old_target)) return false;
+        const source_wd = self.paths.get(old_target) orelse return false;
+        if (source_wd != move_self_wd) return false;
+        const source = self.watches.get(source_wd) orelse return false;
+        if (self.paths.get(new_target) != null) return false;
+
+        const dest_fd = self.openRelativeOwned(new_target) catch return false;
+        defer closeFd(dest_fd);
+        const dest_identity = identityOfFd(dest_fd) catch return false;
+        if (dest_identity.inode != source.inode or dest_identity.device != source.device) {
+            return false;
+        }
+        if (self.openRelativeOwned(old_target)) |old_fd| {
+            closeFd(old_fd);
+            return false;
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => return false,
+        }
+        if (from_wd != to_wd) {
+            const old_parent = self.watches.getPtr(from_wd) orelse return false;
+            if (old_parent.children == 0) return false;
+            const new_parent = self.watches.getPtr(to_wd) orelse return false;
+            if (new_parent.children >= self.max_dirs) return false;
+        }
+        if (source.children == 0) {
+            const new_path = self.gpa.alloc(u8, new_target.len) catch return false;
+            @memcpy(new_path, new_target);
+            const entry = self.watches.getPtr(source_wd).?;
+            const old_path = entry.path;
+            assert(self.paths.remove(old_path));
+            entry.path = new_path;
+            self.paths.putAssumeCapacityNoClobber(new_path, source_wd);
+            self.gpa.free(old_path);
+        } else {
+            var moved: std.ArrayList(RenamedWatch) = .empty;
+            defer moved.deinit(self.gpa);
+            var committed = false;
+            defer {
+                if (!committed) {
+                    for (moved.items) |item| self.gpa.free(item.new_path);
+                }
+            }
+            var iterator = self.watches.iterator();
+            while (iterator.next()) |map_entry| {
+                try self.io.checkCancel();
+                const wd = map_entry.key_ptr.*;
+                const entry_path = map_entry.value_ptr.path;
+                if (!pathIsWithin(entry_path, old_target)) continue;
+                const suffix = entry_path[old_target.len..];
+                const new_len = new_target.len + suffix.len;
+                if (new_len > posix.PATH_MAX) return false;
+                const new_path = self.gpa.alloc(u8, new_len) catch return false;
+                @memcpy(new_path[0..new_target.len], new_target);
+                if (suffix.len > 0) @memcpy(new_path[new_target.len..], suffix);
+                moved.append(self.gpa, .{
+                    .wd = wd,
+                    .new_path = new_path,
+                }) catch {
+                    self.gpa.free(new_path);
+                    return false;
+                };
+            }
+            for (moved.items) |item| {
+                if (self.paths.get(item.new_path) != null) return false;
+            }
+            for (moved.items) |item| {
+                const entry = self.watches.getPtr(item.wd).?;
+                assert(self.paths.remove(entry.path));
+            }
+            for (moved.items) |item| {
+                const entry = self.watches.getPtr(item.wd).?;
+                const old_path = entry.path;
+                entry.path = item.new_path;
+                self.paths.putAssumeCapacityNoClobber(item.new_path, item.wd);
+                self.gpa.free(old_path);
+            }
+            committed = true;
+        }
+        self.updateRenameParents(from_wd, to_wd);
+        self.queue.push(.{ .subtree = old_target });
+        self.queue.push(.{ .subtree = new_target });
+        return true;
+    }
+
+    fn updateRenameParents(self: *Backend, from_wd: i32, to_wd: i32) void {
+        if (from_wd == to_wd) return;
+        self.watches.getPtr(from_wd).?.children -= 1;
+        self.watches.getPtr(to_wd).?.children += 1;
+    }
+
+    fn pathIsWithin(path: []const u8, base: []const u8) bool {
+        if (path.len < base.len) return false;
+        if (!mem.eql(u8, path[0..base.len], base)) return false;
+        if (path.len == base.len) return true;
+        return path[base.len] == '/';
     }
 
     fn adoptPath(self: *Backend, rel: []const u8) InstallError!void {
@@ -780,6 +931,30 @@ fn openFdCount() !usize {
     return count;
 }
 
+fn writeTestRecord(
+    buf: []u8,
+    offset: usize,
+    wd: i32,
+    mask: u32,
+    cookie: u32,
+    name: []const u8,
+) usize {
+    const header_bytes = @sizeOf(linux.inotify_event);
+    const padded: usize = if (name.len == 0)
+        0
+    else
+        (name.len + 1 + 3) & ~@as(usize, 3);
+    const end = offset + header_bytes + padded;
+    assert(end <= buf.len);
+    mem.writeInt(u32, buf[offset..][0..4], @bitCast(wd), .native);
+    mem.writeInt(u32, buf[offset + 4 ..][0..4], mask, .native);
+    mem.writeInt(u32, buf[offset + 8 ..][0..4], cookie, .native);
+    mem.writeInt(u32, buf[offset + 12 ..][0..4], @intCast(padded), .native);
+    @memset(buf[offset + header_bytes .. end], 0);
+    if (name.len > 0) @memcpy(buf[offset + header_bytes ..][0..name.len], name);
+    return end;
+}
+
 test "file hints, path rename, and readable poll fd" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{ .iterate = true });
@@ -1060,7 +1235,72 @@ test "vanished adoption target leaves no watch or descriptor" {
     try testing.expectEqual(baseline, try openFdCount());
 }
 
-test "directory rename latches rebuild" {
+test "paired in-tree directory rename keeps nested watches on the new path" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/a", .default_dir);
+    try tmp.dir.createDir(io, "root/a/sub", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/a", tmp.dir, "root/b", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try testing.expect(!seen.root_changed);
+    try testing.expect(seen.hasSubtree("a"));
+    try testing.expect(seen.hasSubtree("b"));
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/b/sub/after", .data = "x" });
+    try expectHasPath(&backend, "b/sub/after");
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/b/top", .data = "y" });
+    try expectHasPath(&backend, "b/top");
+
+    try tmp.dir.createDir(io, "root/a", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/a/fresh", .data = "z" });
+    var recreated: Seen = .{};
+    defer recreated.deinit();
+    try drain(&backend, &recreated);
+    try testing.expect(!recreated.rebuild);
+    try testing.expect(recreated.hasSubtree("a"));
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/a/after", .data = "w" });
+    try expectHasPath(&backend, "a/after");
+}
+
+test "leaf paired directory rename keeps its watch" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/leaf", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/leaf", tmp.dir, "root/moved", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try testing.expect(seen.hasSubtree("leaf"));
+    try testing.expect(seen.hasSubtree("moved"));
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/moved/file", .data = "x" });
+    try expectHasPath(&backend, "moved/file");
+    try tmp.dir.deleteFile(io, "root/moved/file");
+    try tmp.dir.deleteDir(io, "root/moved");
+    try expectHasSubtree(&backend, "moved");
+}
+
+test "paired rename rejects when the old path already exists" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
@@ -1073,10 +1313,192 @@ test "directory rename latches rebuild" {
     try expectDrained(&backend);
 
     try tmp.dir.rename("root/a", tmp.dir, "root/b", io);
+    try tmp.dir.createDir(io, "root/a", .default_dir);
     var seen: Seen = .{};
     defer seen.deinit();
     try drain(&backend, &seen);
     try testing.expect(seen.rebuild);
+}
+
+test "cross-parent paired rename moves watches and parent counts" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/p", .default_dir);
+    try tmp.dir.createDir(io, "root/q", .default_dir);
+    try tmp.dir.createDir(io, "root/p/x", .default_dir);
+    try tmp.dir.createDir(io, "root/p/x/child", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/p/x", tmp.dir, "root/q/y", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try testing.expect(seen.hasSubtree("p/x"));
+    try testing.expect(seen.hasSubtree("q/y"));
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/q/y/child/after", .data = "x" });
+    try expectHasPath(&backend, "q/y/child/after");
+    try tmp.dir.deleteFile(io, "root/q/y/child/after");
+
+    try tmp.dir.deleteDir(io, "root/p");
+    try expectHasSubtree(&backend, "p");
+    try tmp.dir.deleteDir(io, "root/q/y/child");
+    try expectHasSubtree(&backend, "q/y/child");
+    try tmp.dir.deleteDir(io, "root/q/y");
+    try expectHasSubtree(&backend, "q/y");
+
+    try tmp.dir.createDir(io, "root/q/y", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/q/y/fresh", .data = "y" });
+    var recreated: Seen = .{};
+    defer recreated.deinit();
+    try drain(&backend, &recreated);
+    try testing.expect(!recreated.rebuild);
+    try testing.expect(recreated.hasSubtree("q/y"));
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/q/y/after", .data = "z" });
+    try expectHasPath(&backend, "q/y/after");
+}
+
+test "directory move out of tree still latches rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/a", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/a", tmp.dir, "outside", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.rebuild);
+}
+
+test "stale paired rename latches rebuild after destination moves again" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/a", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/a", tmp.dir, "root/b", io);
+    try tmp.dir.rename("root/b", tmp.dir, "root/c", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.rebuild);
+}
+
+test "directory replace and exchange latch rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/src", .default_dir);
+    try tmp.dir.createDir(io, "root/dst", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try tmp.dir.rename("root/src", tmp.dir, "root/dst", io);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(seen.rebuild);
+    backend.deinit();
+
+    try tmp.dir.createDir(io, "root/e1", .default_dir);
+    try tmp.dir.createDir(io, "root/e2", .default_dir);
+    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    try expectDrained(&backend);
+    const rc = linux.renameat2(
+        root.handle,
+        "e1",
+        root.handle,
+        "e2",
+        .{ .EXCHANGE = true },
+    );
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+    var exchanged: Seen = .{};
+    defer exchanged.deinit();
+    try drain(&backend, &exchanged);
+    try testing.expect(exchanged.rebuild);
+}
+
+test "malformed paired records and unmatched MOVE_SELF fail closed" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/a", .default_dir);
+    try tmp.dir.createDir(io, "root/b", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    var buf: [256]u8 = undefined;
+    var offset: usize = 0;
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
+    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+    backend.deinit();
+    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    try expectDrained(&backend);
+
+    const source_wd = backend.paths.get("a") orelse return error.TestUnexpectedResult;
+    offset = 0;
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_to_dir_mask, 8, "b");
+    offset = writeTestRecord(&buf, offset, source_wd, linux.IN.MOVE_SELF, 0, "");
+    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+    backend.deinit();
+    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    try expectDrained(&backend);
+
+    const wrong_source_wd = backend.paths.get("b") orelse return error.TestUnexpectedResult;
+    offset = 0;
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_to_dir_mask, 7, "b");
+    offset = writeTestRecord(&buf, offset, wrong_source_wd, linux.IN.MOVE_SELF, 0, "");
+    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+    backend.deinit();
+    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    try expectDrained(&backend);
+
+    offset = 0;
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_from_dir_mask, 7, "a");
+    offset = writeTestRecord(&buf, offset, backend.root_wd, linux.IN.CREATE, 0, "f");
+    offset = writeTestRecord(&buf, offset, backend.root_wd, moved_to_dir_mask, 7, "b");
+    try testing.expect(try backend.processBuffer(buf[0..offset]) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+    backend.deinit();
+    backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    try expectDrained(&backend);
+
+    const leaf_wd = backend.paths.get("a") orelse return error.TestUnexpectedResult;
+    try testing.expect(backend.handleSelfEvent(leaf_wd, linux.IN.MOVE_SELF) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
 }
 
 test "root self loss is terminal root_changed" {
