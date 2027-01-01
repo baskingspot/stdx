@@ -78,6 +78,8 @@ const WatchEntry = struct {
     path: []const u8,
     inode: u64,
     device: u64,
+    /// Direct child watches, so a deletion does not scan the whole table.
+    children: u32,
 };
 
 const Identity = struct {
@@ -87,7 +89,7 @@ const Identity = struct {
 
 const Pending = std.ArrayList([]u8);
 
-const AdoptOutcome = enum { installed, vanished };
+const AddOutcome = enum { installed, existing };
 const EventResult = enum { ok, stop };
 
 pub const Backend = struct {
@@ -255,7 +257,9 @@ pub const Backend = struct {
             self.queue.lose(.rebuild);
             return .stop;
         };
-        if ((mask & linux.IN.IGNORED) != 0) return self.handleIgnored(wd, entry.path);
+        if ((mask & linux.IN.IGNORED) != 0) {
+            return self.handleIgnored(wd, entry.path, entry.children);
+        }
         if ((mask & (linux.IN.UNMOUNT | linux.IN.MOVE_SELF | linux.IN.Q_OVERFLOW)) != 0) {
             self.queue.lose(.rebuild);
             return .stop;
@@ -270,24 +274,25 @@ pub const Backend = struct {
         return .ok;
     }
 
-    fn handleIgnored(self: *Backend, wd: i32, path: []const u8) EventResult {
-        if (!self.pathIsMissing(path) or self.hasDescendant(path)) {
+    fn handleIgnored(
+        self: *Backend,
+        wd: i32,
+        path: []const u8,
+        children: u32,
+    ) EventResult {
+        if (children > 0) {
             self.queue.lose(.rebuild);
             return .stop;
         }
-        self.removeWatch(wd);
-        return .ok;
-    }
-
-    fn hasDescendant(self: *const Backend, path: []const u8) bool {
-        if (path.len == 0) return true;
-        var iterator = self.watches.iterator();
-        while (iterator.next()) |entry| {
-            const candidate = entry.value_ptr.path;
-            if (candidate.len <= path.len + 1) continue;
-            if (mem.startsWith(u8, candidate, path) and candidate[path.len] == '/') return true;
+        if (!self.pathIsMissing(path)) {
+            self.queue.lose(.rebuild);
+            return .stop;
         }
-        return false;
+        if (!self.removeWatch(wd)) {
+            self.queue.lose(.rebuild);
+            return .stop;
+        }
+        return .ok;
     }
 
     fn handleNamedEvent(self: *Backend, wd: i32, mask: u32, name: []const u8) EventResult {
@@ -315,7 +320,7 @@ pub const Backend = struct {
             return .ok;
         }
         if ((mask & (linux.IN.CREATE | linux.IN.MOVED_TO)) != 0) {
-            _ = self.adoptPath(target) catch {
+            self.adoptPath(target) catch {
                 self.queue.lose(.rebuild);
                 return .stop;
             };
@@ -334,14 +339,13 @@ pub const Backend = struct {
         return .ok;
     }
 
-    fn adoptPath(self: *Backend, rel: []const u8) InstallError!AdoptOutcome {
+    fn adoptPath(self: *Backend, rel: []const u8) InstallError!void {
         const fd = self.openRelativeOwned(rel) catch |err| switch (err) {
-            error.FileNotFound, error.NotDir, error.SymLinkLoop => return .vanished,
+            error.FileNotFound, error.NotDir, error.SymLinkLoop => return,
             else => return err,
         };
         defer closeFd(fd);
         try self.installOpenTree(fd, rel);
-        return .installed;
     }
 
     fn installOpenTree(
@@ -354,7 +358,8 @@ pub const Backend = struct {
             for (pending.items) |item| self.gpa.free(item);
             pending.deinit(self.gpa);
         }
-        _ = try self.addWatchForFd(start_fd, start_rel);
+        const start_outcome = try self.addWatchForFd(start_fd, start_rel);
+        if (start_outcome == .existing) return;
         try self.enumerateDir(start_fd, start_rel, &pending);
         while (pending.pop()) |rel| {
             defer self.gpa.free(rel);
@@ -363,20 +368,25 @@ pub const Backend = struct {
                 else => return err,
             };
             defer closeFd(fd);
-            _ = try self.addWatchForFd(fd, rel);
+            const child_outcome = try self.addWatchForFd(fd, rel);
+            if (child_outcome == .existing) continue;
             try self.enumerateDir(fd, rel, &pending);
         }
     }
 
-    fn addWatchForFd(self: *Backend, fd: posix.fd_t, rel: []const u8) InstallError!i32 {
+    fn addWatchForFd(self: *Backend, fd: posix.fd_t, rel: []const u8) InstallError!AddOutcome {
         assert(rel.len == 0 or rel[0] != '/');
         const identity = try identityOfFd(fd);
         if (self.paths.get(rel)) |existing_wd| {
             const existing = self.watches.get(existing_wd) orelse return error.WatchFailed;
             if (existing.inode == identity.inode and existing.device == identity.device) {
-                return existing_wd;
+                return .existing;
             }
             return error.WatchFailed;
+        }
+        var parent_wd: ?i32 = null;
+        if (rel.len > 0) {
+            parent_wd = self.paths.get(parentPath(rel)) orelse return error.WatchFailed;
         }
         if (self.watches.count() >= @as(usize, self.max_dirs)) {
             return error.DirectoryBudgetExceeded;
@@ -389,11 +399,20 @@ pub const Backend = struct {
             .path = stored_path,
             .inode = identity.inode,
             .device = identity.device,
+            .children = 0,
         });
         errdefer _ = self.watches.remove(wd);
         try self.paths.putNoClobber(self.gpa, stored_path, wd);
+        if (parent_wd) |pwd| {
+            const parent = self.watches.getPtr(pwd) orelse {
+                _ = self.paths.remove(stored_path);
+                return error.WatchFailed;
+            };
+            assert(parent.children < self.max_dirs);
+            parent.children += 1;
+        }
         if (rel.len == 0) self.root_wd = wd;
-        return wd;
+        return .installed;
     }
 
     fn addWatchRaw(self: *Backend, fd: posix.fd_t) InstallError!i32 {
@@ -608,10 +627,33 @@ pub const Backend = struct {
         return false;
     }
 
-    fn removeWatch(self: *Backend, wd: i32) void {
-        const removed = self.watches.fetchRemove(wd) orelse return;
+    fn parentPath(path: []const u8) []const u8 {
+        assert(path.len > 0);
+        const slash = mem.findScalarLast(u8, path, '/') orelse return "";
+        return path[0..slash];
+    }
+
+    fn removeWatch(self: *Backend, wd: i32) bool {
+        const removed = self.watches.fetchRemove(wd) orelse return false;
         _ = self.paths.remove(removed.value.path);
+        var valid = true;
+        if (removed.value.path.len > 0) {
+            if (self.paths.get(parentPath(removed.value.path))) |parent_wd| {
+                if (self.watches.getPtr(parent_wd)) |parent| {
+                    if (parent.children > 0) {
+                        parent.children -= 1;
+                    } else {
+                        valid = false;
+                    }
+                } else {
+                    valid = false;
+                }
+            } else {
+                valid = false;
+            }
+        }
         if (removed.value.path.len > 0) self.gpa.free(removed.value.path);
+        return valid;
     }
 
     fn freeWatches(self: *Backend) void {
@@ -723,6 +765,15 @@ fn expectHasSubtree(backend: *Backend, expected: []const u8) !void {
     try testing.expect(seen.hasSubtree(expected));
 }
 
+fn openFdCount() !usize {
+    var dir: Io.Dir = try .openDirAbsolute(testing.io, "/proc/self/fd", .{ .iterate = true });
+    defer dir.close(testing.io);
+    var iterator = dir.iterate();
+    var count: usize = 0;
+    while (try iterator.next(testing.io)) |_| count += 1;
+    return count;
+}
+
 test "file hints, path rename, and readable poll fd" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{ .iterate = true });
@@ -823,6 +874,180 @@ test "normal directory delete cleans watches and allows recreation" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "root/leaf/after", .data = "y" });
     try expectHasPath(&backend, "leaf/after");
+}
+
+test "mass deletion prunes watches and keeps the budget available" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    const leaf_count: u32 = 32;
+    var name_buf: [16]u8 = undefined;
+    var index: u32 = 0;
+    while (index < leaf_count) : (index += 1) {
+        const rel = try mem.print(&name_buf, "root/l{d}", .{index});
+        try tmp.dir.createDir(io, rel, .default_dir);
+    }
+    try tmp.dir.createDir(io, "root/nested", .default_dir);
+    try tmp.dir.createDir(io, "root/nested/child", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    const options: core.Options = .{
+        .max_dirs = 35,
+        .max_changes = 128,
+        .max_bytes = 8192,
+    };
+    var backend: Backend = try .init(testing.allocator, io, root, "/", options);
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    index = 0;
+    while (index < leaf_count) : (index += 1) {
+        const rel = try mem.print(&name_buf, "root/l{d}", .{index});
+        try tmp.dir.deleteDir(io, rel);
+    }
+    try tmp.dir.deleteDir(io, "root/nested/child");
+    try tmp.dir.deleteDir(io, "root/nested");
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try testing.expect(!seen.root_changed);
+    try testing.expect(seen.hasSubtree("nested"));
+
+    index = 0;
+    while (index < leaf_count) : (index += 1) {
+        const rel = try mem.print(&name_buf, "root/l{d}", .{index});
+        try tmp.dir.createDir(io, rel, .default_dir);
+    }
+    try tmp.dir.createDir(io, "root/nested", .default_dir);
+    try tmp.dir.createDir(io, "root/nested/child", .default_dir);
+    var recreated: Seen = .{};
+    defer recreated.deinit();
+    try drain(&backend, &recreated);
+    try testing.expect(!recreated.rebuild);
+    try testing.expect(!recreated.root_changed);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/nested/child/after", .data = "x" });
+    try expectHasPath(&backend, "nested/child/after");
+}
+
+test "repeated adoption is idempotent at the directory budget" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/sub", .default_dir);
+    try tmp.dir.createDir(io, "root/sub/leaf", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(3));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    try backend.adoptPath("sub");
+    try backend.adoptPath("sub");
+    try testing.expect(!backend.queue.pending());
+
+    try tmp.dir.deleteDir(io, "root/sub/leaf");
+    try expectHasSubtree(&backend, "sub/leaf");
+    try tmp.dir.deleteDir(io, "root/sub");
+    try expectHasSubtree(&backend, "sub");
+
+    try tmp.dir.createDir(io, "root/sub", .default_dir);
+    try tmp.dir.createDir(io, "root/sub/leaf", .default_dir);
+    var seen: Seen = .{};
+    defer seen.deinit();
+    try drain(&backend, &seen);
+    try testing.expect(!seen.rebuild);
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/sub/leaf/after", .data = "x" });
+    try expectHasPath(&backend, "sub/leaf/after");
+}
+
+test "ignored watch on a present directory latches rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/leaf", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    const leaf_wd = backend.paths.get("leaf") orelse return error.TestUnexpectedResult;
+    try testing.expect(backend.handleSelfEvent(leaf_wd, linux.IN.IGNORED) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+}
+
+test "ignored watch with watched descendants latches rebuild" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/parent", .default_dir);
+    try tmp.dir.createDir(io, "root/parent/child", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+    defer backend.deinit();
+    try expectDrained(&backend);
+
+    const parent_wd = backend.paths.get("parent") orelse return error.TestUnexpectedResult;
+    try tmp.dir.rename("root/parent", tmp.dir, "moved", io);
+    try testing.expect(backend.handleSelfEvent(parent_wd, linux.IN.IGNORED) == .stop);
+    try testing.expect(backend.queue.take().? == .rebuild);
+}
+
+test "vanished adoption target leaves no watch or descriptor" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "root", .default_dir);
+    try tmp.dir.createDir(io, "root/child", .default_dir);
+    var root = try tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer root.close(io);
+    const baseline = try openFdCount();
+
+    try testing.expectError(
+        error.DirectoryBudgetExceeded,
+        Backend.init(testing.allocator, io, root, "/", testOptions(1)),
+    );
+    try testing.expectEqual(baseline, try openFdCount());
+
+    {
+        var backend: Backend = try .init(testing.allocator, io, root, "/", testOptions(8));
+        defer backend.deinit();
+        try expectDrained(&backend);
+        try testing.expectEqual(baseline + 1, try openFdCount());
+
+        try backend.adoptPath("missing");
+        try tmp.dir.writeFile(io, .{ .sub_path = "root/file", .data = "x" });
+        try backend.adoptPath("file");
+        try testing.expect(!backend.queue.pending());
+        try testing.expectEqual(baseline + 1, try openFdCount());
+        try testing.expect(
+            backend.handleNamedEvent(backend.root_wd, linux.IN.CREATE | linux.IN.ISDIR, "ghost") == .ok,
+        );
+        const ghost_batch = backend.queue.take() orelse return error.TestUnexpectedResult;
+        switch (ghost_batch) {
+            .changes => |changes| {
+                try testing.expectEqual(@as(usize, 1), changes.len);
+                switch (changes[0]) {
+                    .subtree => |subtree| try testing.expectEqualStrings("ghost", subtree),
+                    .path => return error.TestUnexpectedResult,
+                }
+            },
+            else => return error.TestUnexpectedResult,
+        }
+        try testing.expectEqual(baseline + 1, try openFdCount());
+
+        try tmp.dir.createDir(io, "root/deep", .default_dir);
+        try tmp.dir.createDir(io, "root/deep/child", .default_dir);
+        try expectHasSubtree(&backend, "deep");
+        try testing.expectEqual(baseline + 1, try openFdCount());
+    }
+    try testing.expectEqual(baseline, try openFdCount());
 }
 
 test "directory rename latches rebuild" {
