@@ -15,6 +15,10 @@ All notable changes to stdx are recorded here. The format follows
 - `logfmt`: a strict logfmt parser and writer. `parse` reads one line of `key=value` pairs, bare keys, empty values, and quoted values into caller-owned entries and a scratch buffer with no allocator, keeping keys, bare values, and unescaped quoted values as slices of the source. Quoted values decode `\"`, `\\`, `\/`, `\'`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX` with surrogate pairs. `Doc.get` returns the last entry for a key, and `lineText` returns a source line for a message. `Error` names `InvalidKey`, `InvalidValue`, `InvalidCharacter`, `InvalidLineEnding`, `UnterminatedQuote`, `InvalidEscape`, `TrailingCharacters`, `EntriesFull`, and `ScratchFull`, and `Diagnostics` carries the byte offset, line, column, and message. `writeEntry` and `write` write entries back as one line, quoting where needed and checking every key before writing.
 - `memmem`: exact byte-string search with a linear worst-case for every byte pattern, including periodic adversaries. `find` and `rfind` are one-shot, and `Finder.init(needle).find(haystack)` reuses preprocessing over a borrowed needle with no allocation.
 
+### Changed
+
+- `hash.XxHash3_128`: long inputs on non-Apple AArch64 use a 6:2 NEON/scalar stripe scheduler and vector seeded secret setup, about 1.7x faster on 16 KiB to 1 MiB. Other targets and backends keep the scalar path.
+
 ## [0.12.0] - 2026-12-28
 
 ### Added
