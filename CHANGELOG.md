@@ -17,7 +17,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
-- `hash.XxHash3_128`: long inputs on non-Apple AArch64 use a 6:2 NEON/scalar stripe scheduler and vector seeded secret setup, about 1.7x faster on 16 KiB to 1 MiB. Other targets and backends keep the scalar path.
+- `hash.XxHash3_128`: long inputs use compile-time-selected vector stripe paths: a 6:2 NEON/scalar scheduler and vector seeded secret setup on non-Apple AArch64 (about 1.7x faster from 16 KiB to 1 MiB), and AVX2 or AVX-512F vector stripe accumulation with vector seeded secret setup on x86-64 (about 3x to 7x faster from 4 KiB to 64 KiB on c8i and c8a). AVX-512F adds an eight-lane path. Other targets and backends keep the scalar path.
 
 ## [0.12.0] - 2026-12-28
 
