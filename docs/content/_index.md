@@ -473,6 +473,8 @@ This one does not; that is a separate design.
 context that declares `compare`, and it uses inline keys when that context
 also declares `inlineKey`.
 
+`btree.String` borrows the key bytes until removal. A value update keeps the original key. If insertion fails, the map retains no reference to the new key.
+
 An ordered map is the wrong choice when the order is not needed. `swiss` and
 the fixed-capacity maps find a key without comparing keys at all, and they are
 much faster for that. Reach for `btree` when the program reads keys in order,

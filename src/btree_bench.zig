@@ -7,10 +7,11 @@
 //! map) and `std.AutoHashMap` when order is not needed, and a sorted array
 //! with a binary search when the data is built once.
 //!
-//! The maps are filled as untimed setup; each loop body does one unit of the
-//! measured work. Keys are a seeded LCG, so every run sees the same map.
+//! The lookup rows use fixed probes. The ordered rows time one pass over
+//! 100,000 keys, without the cost of key generation or map cleanup.
 
 const std = @import("std");
+const ArenaAllocator = std.heap.ArenaAllocator;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const sort = std.sort;
@@ -194,6 +195,46 @@ pub fn benchmarkBtreeStringGetMiss(b: *testingx.B) !void {
         for (b.blackBox(&string_miss_keys)) |key| {
             if (map.get(key)) |value| sink +%= value;
         }
+    }
+}
+
+fn ascendingStrings() ![]const []const u8 {
+    const keys = string_keys[0..100_000];
+    for (keys, 0..) |*key, i| {
+        key.* = try mem.print(string_storage[i * 48 ..], item_format, .{i});
+    }
+    return keys;
+}
+
+pub fn benchmarkBtreeStringInsertAscending(b: *testingx.B) !void {
+    const keys = try ascendingStrings();
+    var arena: ArenaAllocator = .init(b.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    while (try b.loop()) {
+        b.stopTimer();
+        _ = arena.reset(.retain_capacity);
+        var map: btree.String(usize) = .empty;
+        b.startTimer();
+        for (b.blackBox(keys), 0..) |key, i| try map.put(gpa, key, i);
+        b.keepAlive(&map);
+    }
+}
+
+pub fn benchmarkBtreeStringRemoveOldest(b: *testingx.B) !void {
+    const keys = try ascendingStrings();
+    var arena: ArenaAllocator = .init(b.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var sink: usize = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        b.stopTimer();
+        _ = arena.reset(.retain_capacity);
+        var map: btree.String(usize) = .empty;
+        for (keys, 0..) |key, i| try map.put(gpa, key, i);
+        b.startTimer();
+        for (b.blackBox(keys)) |key| sink +%= map.fetchRemove(gpa, key).?;
     }
 }
 

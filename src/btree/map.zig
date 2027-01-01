@@ -44,11 +44,10 @@
 //! fences. Prefixes are recomputed when a node's fences change: a split, a
 //! merge, a redistribution, or an insertion that moves an outer fence.
 //!
-//! A key outside `[lowest, highest]` moves an outer fence, which changes the
-//! shared prefix of the spine it lands on, so the map widens the fences and
-//! refits that spine before the search that inserts the key. A lookup of a
-//! key outside the range can use a prefix the key does not share; it then
-//! compares the real keys at the leaf, so it still answers correctly.
+//! A key outside `[lowest, highest]` moves one outer fence. Before the
+//! insert, the map visits that spine and rebuilds windows only where the
+//! prefix length changes. A lookup outside the range can use a prefix the
+//! key does not share. The real keys at the leaf settle the comparison.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -362,10 +361,8 @@ pub fn Custom(
                 };
             }
 
-            // A key outside the tree's range moves the outer fences, which are
-            // the shared prefix every window in the tree is taken at. Update
-            // them before the search: a window at the old prefix would order
-            // the new key against keys it does not share that prefix with.
+            // Widen the fence before the search. The new key need not
+            // share the prefix that the old windows skip.
             self.widenExtremes(key);
             errdefer {
                 // A split can fail after other splits changed the path.
@@ -373,7 +370,9 @@ pub fn Custom(
                 self.lowest = self.extremeKey(0);
                 self.highest = self.extremeKey(1);
                 self.updateSharedPrefix();
-                self.refitSpines();
+                const fences: Fences = .{ .low = self.lowest, .high = self.highest };
+                self.refitSpineAt(self.root.?, fences, 0);
+                self.refitSpineAt(self.root.?, fences, 1);
             }
 
             var root = self.root.?;
@@ -781,45 +780,44 @@ pub fn Custom(
             return @alignCast(&in.header);
         }
 
-        /// Set a node's lower fence, its prefix from both fences, and every
-        /// window. A node's own `low` is the fence the parent routes by.
-        fn refit(self: *Self, node: Node, fences: Fences) void {
-            var prefix: u16 = 0;
-            if (comptime has_windows) {
-                if (fences.low != null and fences.high != null) {
-                    const low = fences.low.?;
-                    const high = fences.high.?;
-                    prefix = @intCast(commonPrefix(K, Context, self.context, low, high));
-                } else {
-                    // A border node has no fence on one side, so it strips
-                    // what every key of the tree shares and no more: a key
-                    // outside the range still shares that much.
-                    prefix = self.sharedPrefix();
-                }
+        fn setLow(node: Node, low: K) void {
+            switch (node.kind) {
+                .leaf => asLeaf(node).low = low,
+                .internal => asInternal(node).low = low,
             }
+        }
+
+        fn fencePrefix(self: *const Self, fences: Fences) u16 {
+            if (comptime !has_windows) return 0;
+            if (fences.low == null or fences.high == null) return self.sharedPrefix();
+            return @intCast(commonPrefix(K, Context, self.context, fences.low.?, fences.high.?));
+        }
+
+        /// A split, borrow or merge can move keys without their windows.
+        /// Rebuild them even if the prefix length stays the same.
+        fn refit(self: *Self, node: Node, fences: Fences) void {
+            setLow(node, fences.low orelse self.lowest.?);
+            self.rebuildWindows(node, self.fencePrefix(fences));
+        }
+
+        fn rebuildWindows(self: *Self, node: Node, prefix: u16) void {
             node.prefix_len = prefix;
+            if (comptime !has_windows) return;
+            const n = node.len;
             switch (node.kind) {
                 .leaf => {
                     const leaf = asLeaf(node);
-                    const n: usize = leaf.header.len;
-                    leaf.low = fences.low orelse self.lowest orelse leaf.low;
-                    if (comptime has_windows) {
-                        for (0..n) |i| {
-                            leaf.windows[i] = self.windowOf(leaf.elements[i].key, prefix);
-                        }
-                        @memset(leaf.windows[n..], pad);
+                    for (0..n) |i| {
+                        leaf.windows[i] = self.windowOf(leaf.elements[i].key, prefix);
                     }
+                    @memset(leaf.windows[n..], pad);
                 },
                 .internal => {
                     const in = asInternal(node);
-                    const n: usize = in.header.len;
-                    in.low = fences.low orelse self.lowest orelse in.low;
-                    if (comptime has_windows) {
-                        for (0..n) |i| {
-                            in.windows[i] = self.windowOf(lowOf(in.children[i + 1]), prefix);
-                        }
-                        @memset(in.windows[n..], pad);
+                    for (0..n) |i| {
+                        in.windows[i] = self.windowOf(lowOf(in.children[i + 1]), prefix);
                     }
+                    @memset(in.windows[n..], pad);
                 },
             }
         }
@@ -1018,30 +1016,12 @@ pub fn Custom(
         /// Widen the outer fences before the search for a new extreme.
         /// `getOrPut` restores them if a split fails.
         fn widenExtremes(self: *Self, key: K) void {
-            var moved = false;
-            if (self.lowest) |lowest| {
-                if (self.compare(key, lowest) == .lt) {
-                    self.lowest = key;
-                    moved = true;
-                }
-            } else {
+            if (self.compare(key, self.lowest.?) == .lt) {
                 self.lowest = key;
-                moved = true;
-            }
-            if (self.highest) |highest| {
-                if (self.compare(key, highest) == .gt) {
-                    self.highest = key;
-                    moved = true;
-                }
-            } else {
+                self.refitExtreme(0);
+            } else if (self.compare(key, self.highest.?) == .gt) {
                 self.highest = key;
-                moved = true;
-            }
-            // The shared prefix is a property of both extremes, and every
-            // border node on either spine strips it.
-            if (moved) {
-                self.updateSharedPrefix();
-                self.refitSpines();
+                self.refitExtreme(1);
             }
         }
 
@@ -1054,16 +1034,11 @@ pub fn Custom(
                 self.shared_prefix = 0;
                 return;
             }
-            var moved_high = false;
-            if (self.highest) |highest| {
-                if (self.compare(key, highest) == .eq) {
-                    self.highest = self.extremeKey(1);
-                    moved_high = true;
-                }
-            }
-            if (min_moved or moved_high) {
-                self.updateSharedPrefix();
-                self.refitSpines();
+            if (min_moved) {
+                self.refitExtreme(0);
+            } else if (self.compare(key, self.highest.?) == .eq) {
+                self.highest = self.extremeKey(1);
+                self.refitExtreme(1);
             }
         }
 
@@ -1081,17 +1056,27 @@ pub fn Custom(
                 leaf.elements[leaf.header.len - 1].key;
         }
 
-        /// Refit every node on the left (`side = 0`) or right spine, whose
-        /// outer fence is the tree's extreme key.
-        /// Refit both spines: the shared prefix they strip changed.
-        fn refitSpines(self: *Self) void {
-            self.refitSpine(0);
-            self.refitSpine(1);
-        }
-
-        fn refitSpine(self: *Self, comptime side: u1) void {
-            const root = self.root orelse return;
-            self.refitSpineAt(root, .{ .low = self.lowest, .high = self.highest }, side);
+        /// Only the first or last child inherits the outer fence. Each has
+        /// its own opposite fence, so the prefix can change in a child even
+        /// when it stays the same in the parent.
+        fn refitExtreme(self: *Self, comptime side: u1) void {
+            self.updateSharedPrefix();
+            var prefix = self.shared_prefix;
+            var node = self.root.?;
+            var outer: Fences = .{ .low = self.lowest, .high = self.highest };
+            while (true) {
+                // The windows still match their keys at the old offset.
+                // The stored minimum must follow the key itself, even at
+                // the same offset: a caller can reuse the old key's bytes.
+                if (side == 0) setLow(node, self.lowest.?);
+                if (node.prefix_len != prefix) self.rebuildWindows(node, prefix);
+                if (node.kind == .leaf) return;
+                const in = asInternal(node);
+                const idx: usize = if (side == 0) 0 else in.header.len;
+                node = in.children[idx];
+                outer = childFences(in, idx, outer);
+                prefix = self.fencePrefix(outer);
+            }
         }
 
         /// Refit a node and the spine below it on one side. A fence that moves
@@ -1327,6 +1312,7 @@ pub fn Custom(
             var seen: usize = 0;
             const outer: Fences = .{ .low = self.lowest, .high = self.highest };
             try self.checkNode(root, outer, 0, true, &leaf_depth, &seen);
+            try testing.expectEqual(self.fencePrefix(outer), root.prefix_len);
             try testing.expectEqual(self.used, seen);
             try testing.expectEqual(self.first().?.key_ptr.*, self.lowest);
             try testing.expectEqual(self.last().?.key_ptr.*, self.highest);
@@ -1348,7 +1334,7 @@ pub fn Custom(
             // A prefix shorter than the fences allow is safe, only slower: a
             // stale one must never be longer, or the windows would compare
             // bytes the keys do not share.
-            try testing.expect(node.prefix_len <= expectedPrefix(self, fences));
+            try testing.expect(node.prefix_len <= self.fencePrefix(fences));
             switch (node.kind) {
                 .leaf => {
                     const leaf = asLeaf(node);
@@ -1407,12 +1393,6 @@ pub fn Custom(
                     }
                 },
             }
-        }
-
-        fn expectedPrefix(self: *const Self, fences: Fences) u16 {
-            if (comptime !has_windows) return 0;
-            if (fences.low == null or fences.high == null) return self.sharedPrefix();
-            return @intCast(commonPrefix(K, Context, self.context, fences.low.?, fences.high.?));
         }
     };
 }
@@ -1842,6 +1822,57 @@ test "random operations match a reference" {
             try testing.expectEqual(reference.get(entry.key_ptr.*).?, entry.value_ptr.*);
         }
         try testing.expectEqual(expected_keys.items.len, i);
+    }
+}
+
+test "deep string map matches a sorted array as both extremes move" {
+    const gpa = testing.allocator;
+    var map: Custom([]const u8, u32, BytesContext, .{ .max = 3, .width = 2 }) = .empty;
+    defer map.clearAndFree(gpa);
+    var oracle: Oracle([]const u8, BytesContext) = .{};
+    var prng: std.Random.DefaultPrng = .init(0x1ca7_78);
+    const random = prng.random();
+
+    // Different groups change the prefix. Within a group the windows can
+    // tie. Equal keys in distinct buffers must keep the first buffer live.
+    var keys: [fuzz_key_space]["srv/00/item/00".len]u8 = undefined;
+    for (&keys, 0..) |*buf, i| {
+        _ = try mem.print(buf, "srv/{d:0>2}/item/{d:0>2}", .{ i / 8, i });
+    }
+    const copies = keys;
+    for (0..keys.len + 2000) |step| {
+        const fill = step < keys.len;
+        const index = if (fill) step else random.uintLessThan(usize, keys.len);
+        const key: []const u8 = if (random.int(u1) == 0) &keys[index] else &copies[index];
+        if (fill or random.uintLessThan(u8, 5) < 3) {
+            const value = random.int(u32);
+            try testing.expectEqual(oracle.put(key, value), try map.fetchPut(gpa, key, value));
+        } else {
+            const victim = if (oracle.len == 0) key else switch (random.int(u2)) {
+                0 => oracle.entries[0].key,
+                1 => oracle.entries[oracle.len - 1].key,
+                else => key,
+            };
+            try testing.expectEqual(oracle.remove(victim), map.fetchRemove(gpa, victim));
+        }
+
+        try map.checkInvariants();
+        try testing.expectEqual(oracle.len, map.count());
+        try testing.expectEqual(oracle.get(key), map.get(key));
+        const start = oracle.seek(key).pos;
+        var from = map.iteratorFrom(key, true);
+        if (start < oracle.len) {
+            try testing.expectEqual(oracle.entries[start].key, from.next().?.key_ptr.*);
+        } else try testing.expect(from.next() == null);
+
+        var it = map.iterator();
+        if (step + 1 == keys.len) try testing.expect(it.depth >= 3);
+        for (oracle.entries[0..oracle.len]) |entry| {
+            const actual = it.next().?;
+            try testing.expectEqual(entry.key, actual.key_ptr.*);
+            try testing.expectEqual(entry.value, actual.value_ptr.*);
+        }
+        try testing.expect(it.next() == null);
     }
 }
 

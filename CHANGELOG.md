@@ -19,6 +19,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Changed
 
+- `btree` reuses search windows when the smallest or largest key changes but the prefix length stays the same.
 - Bounded sets compact entries at most once per `subtract` or `intersect` call.
 - `sort.radix` skips digits that all items share.
 - `utf8.validate` checks ASCII inputs of 8 to 32 bytes with four word reads and no byte loop.
