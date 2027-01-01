@@ -20,6 +20,8 @@ const fswatch = @import("../fswatch.zig");
 const max_file_bytes = 1 << 20;
 const watch_deadline_ms = 10_000;
 const overflow_deadline_ms = 60_000;
+const teardown_iterations = 20;
+const teardown_write_cap = 100_000;
 
 const Kind = enum { directory, file };
 
@@ -514,6 +516,12 @@ const Fixture = struct {
         self.* = undefined;
     }
 
+    fn pathAlloc(self: *Fixture, sub_path: []const u8) ![:0]u8 {
+        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+        const len = try self.tmp.dir.realPath(self.io, &buf);
+        return self.gpa.printSentinel("{s}/{s}", .{ buf[0..len], sub_path }, 0);
+    }
+
     fn write(self: *Fixture, sub_path: []const u8, data: []const u8) !void {
         try self.tmp.dir.writeFile(self.io, .{ .sub_path = sub_path, .data = data });
     }
@@ -550,6 +558,46 @@ const BurstHook = struct {
         try writeBurst(self.fx, self.prefix, self.count);
     }
 };
+
+const ActiveWriter = struct {
+    io: Io,
+    dir: Io.Dir,
+    sub_path: []const u8,
+
+    fn run(self: *ActiveWriter) !void {
+        var count: u32 = 0;
+        while (count < teardown_write_cap) : (count += 1) {
+            try self.dir.writeFile(self.io, .{
+                .sub_path = self.sub_path,
+                .data = "x",
+            });
+        }
+    }
+};
+
+fn teardownUnderWrites(fx: *Fixture, sub_path: []const u8) !void {
+    const io = fx.io;
+    var writer: ActiveWriter = .{
+        .io = io,
+        .dir = fx.tmp.dir,
+        .sub_path = sub_path,
+    };
+    var future = io.concurrent(ActiveWriter.run, .{&writer}) catch |err| switch (err) {
+        error.ConcurrencyUnavailable => return error.SkipZigTest,
+    };
+    defer future.cancel(io) catch {};
+
+    {
+        var watcher: fswatch.Watcher = try .init(fx.gpa, io, fx.root_abs, .default);
+        defer watcher.deinit();
+        try waitReadable(io, watcher.readinessFd(), Deadline.start(io, watch_deadline_ms));
+    }
+
+    future.cancel(io) catch |err| switch (err) {
+        error.Canceled => {},
+        else => return err,
+    };
+}
 
 const OverflowHook = struct {
     fx: *Fixture,
@@ -808,6 +856,68 @@ test "root deletion is terminal and never looks like deletes" {
     try expectRootChanged(&driver);
     try testing.expect(!driver.watcher.checkRoot());
     try expectModelsEqual(&baseline, &driver.model);
+}
+
+test "alias root symlink resolves to the watched tree" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var fx: Fixture = try .init(gpa, io, "real");
+    defer fx.deinit();
+    try fx.tmp.dir.symLink(io, "real", "link", .{});
+
+    const link_root = try fx.pathAlloc("link");
+    defer gpa.free(link_root);
+
+    var driver: Driver = try .start(gpa, io, link_root, fswatch.Options.default);
+    defer driver.deinit();
+    var plan = ScanPlan.none;
+
+    try fx.write("link/via_alias.txt", "alias");
+    try fx.write("real/via_real.txt", "real");
+
+    try testing.expectEqual(Outcome.ok, try driver.pump(&plan, watch_deadline_ms));
+    try driver.expectConverged();
+    const via_alias = driver.model.entries.get("via_alias.txt") orelse
+        return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("alias", via_alias.bytes);
+    const via_real = driver.model.entries.get("via_real.txt") orelse
+        return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("real", via_real.bytes);
+}
+
+test "alias root with a trailing slash resolves to the watched tree" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var fx: Fixture = try .init(gpa, io, "root");
+    defer fx.deinit();
+    const slash_root = try gpa.printSentinel("{s}/", .{fx.root_abs}, 0);
+    defer gpa.free(slash_root);
+
+    var driver: Driver = try .start(gpa, io, slash_root, fswatch.Options.default);
+    defer driver.deinit();
+    var plan = ScanPlan.none;
+
+    try fx.write("root/slash.txt", "slash");
+
+    try testing.expectEqual(Outcome.ok, try driver.pump(&plan, watch_deadline_ms));
+    try driver.expectConverged();
+    const slash = driver.model.entries.get("slash.txt") orelse
+        return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("slash", slash.bytes);
+}
+
+test "teardown under active writes completes" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var fx: Fixture = try .init(gpa, io, "root");
+    defer fx.deinit();
+
+    var iteration: u32 = 0;
+    while (iteration < teardown_iterations) : (iteration += 1) {
+        var name_buf: [64]u8 = undefined;
+        const sub_path = try mem.print(&name_buf, "root/active_{d}.txt", .{iteration});
+        try teardownUnderWrites(&fx, sub_path);
+    }
 }
 
 test "linux max_dirs budget rejects an oversized tree" {
