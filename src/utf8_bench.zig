@@ -97,6 +97,42 @@ pub fn benchmarkAsciiShort20Std(b: *testingx.B) !void {
     }
 }
 
+pub fn benchmarkValidateShortAscii(b: *testingx.B) !void {
+    return validateShort(b, "");
+}
+
+pub fn benchmarkValidateShortMixed(b: *testingx.B) !void {
+    return validateShort(b, "\u{4e2d}");
+}
+
+pub fn benchmarkValidateShortInvalid(b: *testingx.B) !void {
+    return validateShort(b, "\xE4\xB8");
+}
+
+// One batch of 4096 fields per iteration. The same printable ASCII fields
+// end in a complete or truncated codepoint for the two fallback cases.
+fn validateShort(b: *testingx.B, comptime suffix: []const u8) !void {
+    var prng: std.Random.DefaultPrng = .init(0x5eed);
+    const random = prng.random();
+    var fields: [4096][]const u8 = undefined;
+    var storage: [fields.len * 30]u8 = undefined;
+    var used: usize = 0;
+    for (&fields) |*field| {
+        const size = random.intRangeAtMost(u8, 12, 30);
+        const bytes = storage[used..][0..size];
+        for (bytes) |*byte| byte.* = random.intRangeAtMost(u8, ' ', '~');
+        @memcpy(bytes[size - suffix.len ..], suffix);
+        field.* = bytes;
+        used += size;
+    }
+
+    var sink: usize = 0;
+    defer b.keepAlive(sink);
+    while (try b.loop()) {
+        for (b.blackBox(&fields)) |field| sink +%= @intFromBool(utf8.validate(field));
+    }
+}
+
 pub fn benchmarkWide(b: *testingx.B) !void {
     fill();
     var sink: usize = 0;

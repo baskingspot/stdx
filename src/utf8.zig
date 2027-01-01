@@ -19,6 +19,7 @@
 //! transcoding lives in `baskingspot/utf`.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const testing = std.testing;
 
 /// Absorbs continuation bytes until a lead byte resynchronizes it. The second
@@ -168,6 +169,7 @@ pub fn validUpTo(bytes: []const u8) usize {
 
 /// Reports whether `bytes` is well-formed UTF-8.
 pub fn validate(bytes: []const u8) bool {
+    if (bytes.len >= 8 and bytes.len <= 32 and isAscii(bytes)) return true;
     return validUpTo(bytes) == bytes.len;
 }
 
@@ -194,7 +196,7 @@ fn scan(state: State, bytes: []const u8) Scan {
         // A chunk of ASCII needs no table, and a chunk that starts at a
         // character boundary ends at one, so the whole 32 bytes can be
         // skipped.
-        if (s == @backingInt(State.accept) and isAscii(32, bytes[i..][0..32])) continue;
+        if (s == @backingInt(State.accept) and isAscii(bytes[i..][0..32])) continue;
         // Two chains over the chunk, the second starting from `sync` on the
         // last four bytes of the first. Four bytes is the longest codepoint,
         // so the overlap always lands on a boundary the second chain can
@@ -212,7 +214,7 @@ fn scan(state: State, bytes: []const u8) Scan {
     // Short buffers and the tail of a long one: a 16-byte check, then a
     // byte-at-a-time high-bit scan, so ASCII never pays for the table.
     if (s == @backingInt(State.accept)) {
-        if (i + 16 <= bytes.len and isAscii(16, bytes[i..][0..16])) i += 16;
+        if (i + 16 <= bytes.len and isAscii(bytes[i..][0..16])) i += 16;
         while (i < bytes.len and bytes[i] & 0x80 == 0) : (i += 1) {}
     }
     while (i < bytes.len) : (i += 1) {
@@ -234,10 +236,15 @@ inline fn rawOk(state: u32) bool {
     return (validity >> @as(u5, @truncate(state))) & 1 == 1;
 }
 
-/// Reports whether all `n` bytes are below 0x80, a word at a time.
-inline fn isAscii(comptime n: usize, bytes: *const [n]u8) bool {
+// At 16 to 32 bytes the first and last 16 bytes overlap or touch.
+// Below 16 bytes the two inner reads repeat the last and first words.
+inline fn isAscii(bytes: []const u8) bool {
+    assert(bytes.len >= 8);
+    assert(bytes.len <= 32);
+    const last = bytes.len - 8;
+    const offsets = [_]usize{ 0, @min(last, 8), last -| 8, last };
     var acc: u64 = 0;
-    inline for (0..n / 8) |k| acc |= std.mem.readInt(u64, bytes[k * 8 ..][0..8], .little);
+    inline for (offsets) |i| acc |= std.mem.readInt(u64, bytes[i..][0..8], .little);
     return acc & 0x8080_8080_8080_8080 == 0;
 }
 
@@ -302,7 +309,7 @@ test "validUpTo" {
     }
 }
 
-test "validate" {
+test validate {
     try testing.expect(validate(""));
     try testing.expect(validate("The quick brown fox."));
     try testing.expect(validate("caf\xC3\xA9"));
@@ -349,29 +356,27 @@ test "the ASCII skip agrees with the table path" {
     }
 }
 
-test "short buffers: the 16-byte and scalar ASCII skips" {
-    // Every length up to two 32-byte chunks, with a lone high bit at each
-    // position, so the 16-byte check, the scalar scan, and the chunk loop
-    // all stop at the byte that leaves ASCII.
-    for (0..65) |len| {
-        var buf: [64]u8 = @splat('a');
-        const slice = buf[0..len];
-        try testing.expect(validate(slice));
-        try testing.expectEqual(len, validUpTo(slice));
-        for (0..len) |pos| {
-            buf[pos] = 0x80;
-            try testing.expectEqual(pos, validUpTo(slice));
-            try testing.expect(!validate(slice));
-            buf[pos] = 'a';
-        }
-        // A two-byte codepoint at the boundary of each skip agrees too.
-        for (0..len -| 1) |pos| {
-            buf[pos] = 0xC3;
-            buf[pos + 1] = 0xA9;
-            try testing.expectEqual(len, validUpTo(slice));
-            try testing.expect(validate(slice));
-            buf[pos] = 'a';
-            buf[pos + 1] = 'a';
+test "short ASCII with one valid or invalid sequence at every offset" {
+    const sequences = [_][]const u8{
+        "\x80",   "\xC0\x80", "\xE4\xB8",  "\xED\xA0\x80", "\xF4\x90\x80\x80",
+        "\u{e9}", "\u{4e2d}", "\u{1f98e}",
+    };
+    var buf: [64]u8 = @splat('a');
+    for (0..buf.len + 1) |len| {
+        // Vary the start alignment and leave no padding after the slice.
+        const bytes = buf[buf.len - len ..];
+        try testing.expect(validate(bytes));
+        try testing.expectEqual(len, validUpTo(bytes));
+        for (sequences) |seq| {
+            if (seq.len > len) continue;
+            for (0..len - seq.len + 1) |pos| {
+                const span = bytes[pos..][0..seq.len];
+                @memcpy(span, seq);
+                const valid = std.unicode.utf8ValidateSlice(bytes);
+                try testing.expectEqual(valid, validate(bytes));
+                try testing.expectEqual(if (valid) len else pos, validUpTo(bytes));
+                @memset(span, 'a');
+            }
         }
     }
 }
@@ -437,15 +442,16 @@ test "agrees with the standard library" {
             0 => for (bytes) |*b| {
                 b.* = alphabet[random.uintLessThan(usize, alphabet.len)];
             },
-            // Well-formed text, so the loops run long.
+            // An ASCII suffix fills any space after the last whole codepoint.
             1 => {
+                @memset(bytes, 'a');
                 var k: usize = 0;
                 while (k < len) {
                     var encoded: [4]u8 = undefined;
                     const n = std.unicode.utf8Encode(
                         random.intRangeAtMost(u21, 0, 0x10FFFF),
                         &encoded,
-                    ) catch 1;
+                    ) catch break;
                     if (k + n > len) break;
                     @memcpy(bytes[k..][0..n], encoded[0..n]);
                     k += n;
