@@ -12,8 +12,7 @@
 //! The reverse block width comes from `std.simd.suggestVectorLength` at
 //! compile time. There is no CPUID probe and no indirect call: a target with
 //! vector support gets its block width, and a target without it gets the
-//! scalar tail alone. The block kernel is adapted from `aho-corasick`'s
-//! `Prefilter.zig`; see `THIRD_PARTY.md`.
+//! scalar tail alone.
 
 const std = @import("std");
 const mem = std.mem;
