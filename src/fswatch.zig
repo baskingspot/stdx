@@ -78,6 +78,16 @@ pub const Watcher = struct {
         self.* = undefined;
     }
 
+    /// Compare an open directory with the root identity saved at init.
+    /// Return false if the OS cannot identify the directory. This does not
+    /// check the path or change watcher state. If a scanner keeps its own
+    /// directory open, compare it after each init and use `checkRoot` to
+    /// detect later path changes.
+    pub fn matchesRoot(self: *const Watcher, dir: Io.Dir) bool {
+        const other = identify(.{ .handle = dir.handle }) orelse return false;
+        return std.meta.eql(self.identity, other);
+    }
+
     /// Check the path against the open directory, even when the descriptor
     /// stays quiet. Failure is terminal. Never treat a lost root as empty.
     /// This check cannot prevent a subsequent replacement during a scan.
@@ -175,4 +185,28 @@ test "a root symlink cannot silently switch the watcher to another tree" {
     try tmp.dir.rename("replacement", tmp.dir, "link", io);
     try testing.expect(!watcher.checkRoot());
     try testing.expect((try watcher.next()).? == .root_changed);
+}
+
+test "a replacement before init passes checkRoot but differs from the scanner root" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "tree", .default_dir);
+    const scanner = try tmp.dir.openDir(io, "tree", .{ .iterate = true });
+    defer scanner.close(io);
+    const path = try tmp.dir.realPathFileAlloc(io, "tree", testing.allocator);
+    defer testing.allocator.free(path);
+    try tmp.dir.rename("tree", tmp.dir, "old", io);
+    try tmp.dir.createDir(io, "tree", .default_dir);
+    var watcher: Watcher = try .init(testing.allocator, io, path, .default);
+    defer watcher.deinit();
+    try testing.expect(watcher.checkRoot());
+    try testing.expect(!watcher.matchesRoot(scanner));
+    const replacement = try tmp.dir.openDir(io, "tree", .{});
+    defer replacement.close(io);
+    try testing.expect(watcher.matchesRoot(replacement));
+    try testing.expect(watcher.checkRoot());
+    try tmp.dir.rename("tree", tmp.dir, "new", io);
+    try testing.expect(!watcher.checkRoot());
+    try testing.expect(watcher.matchesRoot(replacement));
 }
