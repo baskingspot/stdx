@@ -33,7 +33,7 @@ pub const Watcher = struct {
     /// resolves to its target. A different target invalidates the binding.
     pub fn init(gpa: Allocator, io: Io, root: [:0]const u8, options: Options) !Watcher {
         if (!std.fs.path.isAbsolute(root) or std.mem.findScalar(u8, root, 0) != null) return error.InvalidRoot;
-        const path = try gpa.dupeZ(u8, root);
+        const path = try gpa.dupeSentinel(u8, root, 0);
         errdefer gpa.free(path);
         const dir = try Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
         errdefer dir.close(io);
