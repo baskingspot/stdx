@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
+const mem = std.mem;
 const Allocator = std.mem.Allocator;
 const meta = std.meta;
 const testing = std.testing;
@@ -135,6 +136,18 @@ pub const Queue = struct {
         if (bytes.len == 0) return self.lose(.rescan);
         if (self.loss != null) return;
         const buffer = &self.buffers[self.write_index];
+        // A create, write and close often describe one entry. Fold only
+        // adjacent hints so the callback never searches the whole batch.
+        if (buffer.count != 0) {
+            const previous = &buffer.changes[buffer.count - 1];
+            const path = switch (previous.*) {
+                .path, .subtree => |p| p,
+            };
+            if (mem.eql(u8, path, bytes)) {
+                if (change == .subtree) previous.* = .{ .subtree = path };
+                return;
+            }
+        }
         if (buffer.count == self.options.max_changes) return self.lose(.rescan);
         const used: usize = buffer.used;
         if (bytes.len > buffer.bytes.len - used) return self.lose(.rescan);
@@ -443,4 +456,16 @@ test "push and take do not allocate after init" {
     _ = queue.take();
     _ = queue.take();
     try testing.expectEqual(allocations, failing.allocations);
+}
+
+test "adjacent changes to one path take one slot and keep the widest scope" {
+    var queue: Queue = try .init(testing.allocator, bounded(1, 3));
+    defer queue.deinit();
+    queue.push(.{ .path = "src" });
+    queue.push(.{ .subtree = "src" });
+    queue.push(.{ .path = "src" });
+    const batch = queue.take().?;
+    try expectBatchTag(batch, .changes);
+    try testing.expectEqual(1, batch.changes.len);
+    try testing.expectEqualStrings("src", batch.changes[0].subtree);
 }

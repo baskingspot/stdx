@@ -41,7 +41,8 @@ const open_dir_flags: linux.O = .{
     .CLOEXEC = true,
 };
 
-const read_buffer_size: u32 = 64 * 1024;
+// Even a buffer of minimum-size records fits the default change count.
+const read_buffer_size = @sizeOf(linux.inotify_event) * core.Options.default.max_changes;
 const max_reads_per_next: u32 = 4;
 const dir_buffer_size: u32 = 32 * 1024;
 
@@ -924,4 +925,23 @@ test "malformed and overflow records latch rebuild" {
     mem.writeInt(u32, overflow[12..16], 0, .native);
     try testing.expect(backend.processBuffer(&overflow) == .stop);
     try testing.expect(backend.queue.take().? == .rebuild);
+}
+
+test "a burst of small file changes fits in default batches without a scan" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var backend: Backend = try .init(testing.allocator, io, tmp.dir, "/", .default);
+    defer backend.deinit();
+    // Exercise short records with alternating names so the kernel cannot
+    // combine adjacent writes to the same file.
+    for (0..600) |i| {
+        try tmp.dir.writeFile(io, .{ .sub_path = if (i % 2 == 0) "a" else "b", .data = "x" });
+    }
+    var hints: usize = 0;
+    while (try backend.next()) |batch| {
+        if (batch != .changes) return error.UnexpectedLoss;
+        hints += batch.changes.len;
+    }
+    try testing.expect(hints >= 2);
 }
