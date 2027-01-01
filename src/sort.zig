@@ -52,7 +52,8 @@ pub fn radixAssumeCapacity(comptime T: type, items: []T, scratch: []T) void {
         0;
 
     var src = items;
-    var dst = scratch;
+    // The slices swap after each pass, so a longer scratch would reach past items.
+    var dst = scratch[0..items.len];
     var pass: u16 = 0;
     while (pass < passes) : (pass += 1) {
         const shift: Shift = @intCast(pass * digit_bits);
@@ -250,6 +251,19 @@ test "radix handles empty and single-element slices" {
     var one = [_]u32{42};
     try radix(u32, &one, &scratch);
     try testing.expectEqual(@as(u32, 42), one[0]);
+}
+
+test "radix leaves the memory around items alone when scratch is longer" {
+    var buffer: [16]u32 = @splat(7);
+    const items = buffer[4..8];
+    items.* = .{ 5, 3, 9, 1 };
+    var scratch: [16]u32 = @splat(0);
+
+    try radix(u32, items, &scratch);
+
+    try testing.expectEqualSlices(u32, &.{ 1, 3, 5, 9 }, items);
+    for (buffer[0..4]) |item| try testing.expectEqual(7, item);
+    for (buffer[8..]) |item| try testing.expectEqual(7, item);
 }
 
 test "radix reports a short scratch" {
