@@ -25,6 +25,7 @@ All notable changes to stdx are recorded here. The format follows
 
 ### Fixed
 
+- `shell.expand.write` and `dotenv.parseExpanded` scan repeated unclosed `${` references in linear time.
 - `btree` no longer retains removed keys or new keys from failed insertions.
 - `sort.radix` no longer writes past `items` when `scratch` is longer than `items`.
 

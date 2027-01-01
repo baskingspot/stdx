@@ -596,7 +596,7 @@ A shell word cannot carry a NUL byte. `.bash` and `.fish` have a spelling for it
 
 `shell.expand` is the reference syntax on its own: the scan behind `$name`, `${name}`, `$$`, and `$-`, with no shell and no file format around it. `next` returns one reference, its name and the bytes it spans, and allocates nothing. `write` runs that scan over a string and substitutes each name through a lookup, so the caller decides what a name means. A name the lookup does not know stays as written.
 
-`dotenv.expand` passes its entries and the environment as that lookup, so a name in the file takes precedence over the environment. The malformed forms stay as written: a trailing `${` with no closing brace, `${}`, and a `$` before a byte that cannot start a name.
+`dotenv.expand` passes its entries and the environment as that lookup, so a name in the file takes precedence over the environment. If no `}` follows a `${`, `write` drops those two bytes and continues the scan. `${}` writes nothing. A `$` that cannot start a reference stays a `$`.
 
 ```zig
 {{ load_data(path="examples/expand_scan.zig", format="plain") | trim_end }}

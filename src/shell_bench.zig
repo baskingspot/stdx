@@ -1,10 +1,9 @@
-//! The shell module's benchmarks: quoting one word per dialect against a
-//! byte-at-a-time port and the counting allocation zirenv used before the
-//! writer primitive.
+//! Shell word quoting and parameter expansion.
 
 const std = @import("std");
 const Io = std.Io;
-const Allocator = std.mem.Allocator;
+const mem = std.mem;
+const Allocator = mem.Allocator;
 
 const stdx = @import("stdx");
 const shellx = stdx.shell;
@@ -162,6 +161,52 @@ pub fn benchmarkShellQuoteFishEscaped(b: *testingx.B) !void {
         sink +%= w.end;
     }
 }
+
+pub fn benchmarkShellExpandPath(b: *testingx.B) !void {
+    try benchExpand(b, "${HOME}/bin:$HOME/.local/bin:$PATH");
+}
+
+// Each `${` consumes two bytes and writes none. Double the input to expose
+// a search that revisits the rest of the string for each pair.
+const pairs: [64 * 1024][2]u8 = @splat("${".*);
+const unclosed = mem.asBytes(&pairs);
+
+pub fn benchmarkShellExpandUnclosed32KiB(b: *testingx.B) !void {
+    try benchExpand(b, unclosed[0 .. 32 * 1024]);
+}
+
+pub fn benchmarkShellExpandUnclosed64KiB(b: *testingx.B) !void {
+    try benchExpand(b, unclosed[0 .. 64 * 1024]);
+}
+
+pub fn benchmarkShellExpandUnclosed128KiB(b: *testingx.B) !void {
+    try benchExpand(b, unclosed);
+}
+
+fn benchExpand(b: *testingx.B, source: []const u8) !void {
+    b.setBytes(@intCast(source.len));
+    while (try b.loop()) {
+        var writer: ExpandWriter = .{ .output = .empty };
+        try shellx.expand.write(&writer, b.blackBox(source), {}, home);
+        b.keepAlive(&writer);
+    }
+}
+
+fn home(_: void, name: []const u8) ?[]const u8 {
+    return if (mem.eql(u8, name, "HOME")) "/home/user" else null;
+}
+
+const ExpandWriter = struct {
+    output: stdx.buffer.Array(u8, 64),
+
+    pub fn push(self: *ExpandWriter, byte: u8) shellx.expand.Error!void {
+        try self.output.append(byte);
+    }
+
+    pub fn pushSlice(self: *ExpandWriter, bytes: []const u8) shellx.expand.Error!void {
+        try self.output.appendSlice(bytes);
+    }
+};
 
 /// The direct port of direnv's `BashEscape`: one writer call per byte. The
 /// reference point for the run copies in `quote`.

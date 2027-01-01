@@ -10,9 +10,8 @@
 //! earlier assignment in the same file, a table — while the syntax lives in
 //! one place.
 //!
-//! The scan is Go's `os.Expand`, and it preserves the malformed forms instead
-//! of guessing, because a substitution that guessed would change a value the
-//! caller wrote.
+//! An unknown name stays as written. An empty or unterminated braced
+//! reference has no name, so `write` skips the lookup.
 
 const std = @import("std");
 const ascii = std.ascii;
@@ -43,20 +42,27 @@ pub const Name = struct {
 /// `* # $ @ ! ? - 0` to `9`, alone or in braces, so `$-` and `${-}` both name
 /// `-`.
 ///
-/// A malformed braced reference has no name and still consumes bytes: `${}`
-/// consumes all three bytes, and an unterminated `${` consumes the dollar
-/// and the brace, which is how Go's scan eats them.
+/// `${}` consumes all three bytes. An unclosed `${` consumes only two,
+/// but `next` searches the rest of `s` for `}`. A loop that calls `next`
+/// at each unclosed `${` takes quadratic time. `write` remembers the first
+/// failed search.
 pub fn next(s: []const u8) ?Name {
+    var unclosed = false;
+    return scan(s, &unclosed);
+}
+
+fn scan(s: []const u8, unclosed: *bool) ?Name {
     if (s.len == 0) return null;
     if (s[0] == '{') {
-        if (s.len > 2 and isShellSpecial(s[1]) and s[2] == '}') {
-            return .{ .name = s[1..2], .consumed = 4 };
-        }
-        var i: usize = 1;
-        while (i < s.len) : (i += 1) {
-            if (s[i] != '}') continue;
-            if (i == 1) return .{ .name = "", .consumed = 3 };
-            return .{ .name = s[1..i], .consumed = i + 2 };
+        if (!unclosed.*) {
+            // A short name can have a long suffix. On Neoverse V3,
+            // `benchmarkShellExpandPath` took 31 ns with the vector search
+            // in `mem.findScalarPos` and 28 ns with this loop (medians).
+            for (s[1..], 1..) |byte, end| {
+                if (byte == '}') return .{ .name = s[1..end], .consumed = end + 2 };
+            }
+            // No later `${` in this string can find a `}` either.
+            unclosed.* = true;
         }
         return .{ .name = "", .consumed = 2 };
     }
@@ -83,14 +89,14 @@ pub const Error = error{
 /// `w` is any type with `push(self: *Self, byte: u8) Error!void` and
 /// `pushSlice(self: *Self, bytes: []const u8) Error!void`. Nothing is
 /// allocated and nothing is buffered: the output is the caller's.
+/// `w` and `get` must not change the unread bytes of `s`.
 ///
-/// The malformed forms stay where the scan leaves them:
-///
-/// - a trailing `${name` with no closing brace drops the `$` and the `{`,
-///   and `name` is written as the rest of the string;
-/// - `${}` writes nothing;
-/// - a `$` before a byte that cannot start a name stays a `$`.
+/// The scan takes linear time in `s.len`, apart from `get` and the writer.
+/// If no `}` follows a `${`, `write` drops those two bytes and continues
+/// the scan. `${}` writes nothing. A `$` that cannot start a reference stays
+/// a `$`.
 pub fn write(w: anytype, s: []const u8, ctx: anytype, get: anytype) Error!void {
+    var unclosed = false;
     var i: usize = 0;
     var j: usize = 0;
     while (j < s.len) {
@@ -98,7 +104,7 @@ pub fn write(w: anytype, s: []const u8, ctx: anytype, get: anytype) Error!void {
             j += 1;
             continue;
         }
-        const reference = next(s[j + 1 ..]) orelse {
+        const reference = scan(s[j + 1 ..], &unclosed) orelse {
             j += 1;
             continue;
         };
@@ -212,6 +218,7 @@ test write {
         .{ .name = "FOO", .value = "foo" },
         .{ .name = "EMPTY", .value = "" },
         .{ .name = "A:-b", .value = "braced" },
+        .{ .name = "", .value = "unexpected lookup" },
     } };
 
     try expectWrite(table, "", "");
@@ -231,11 +238,26 @@ test write {
     try expectWrite(table, "$$", "$$");
     try expectWrite(table, "$?", "$?");
 
-    // The malformed forms the scan preserves.
+    // The first `}` ends the name, even if it contains another `${`.
+    try expectWrite(table, "${${FOO}", "${${FOO}");
+
+    // An unclosed `${` drops just those two bytes. The scan continues.
     try expectWrite(table, "x${}y", "xy");
     try expectWrite(table, "${MISSING", "MISSING");
+    try expectWrite(table, "${$", "$");
+    try expectWrite(table, "${}${FOO}${x${$FOO", "fooxfoo");
+    try expectWrite(table, "${${$MISSING", "$MISSING");
     try expectWrite(table, "$ MISSING", "$ MISSING");
     try expectWrite(table, "trailing $", "trailing $");
+}
+
+test "write bounds the work for repeated unclosed references" {
+    comptime {
+        // A fresh search at each `${` visits 65,280 bytes in a 512-byte input.
+        @setEvalBranchQuota(16_384);
+        const pairs: [256][2]u8 = @splat("${".*);
+        try expectWrite(.{ .variables = &.{} }, mem.asBytes(&pairs), "");
+    }
 }
 
 test "write stops at the end of the caller's buffer" {
