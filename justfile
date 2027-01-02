@@ -41,6 +41,18 @@ test-safe:
 test-fast:
     zig build test -Doptimize=fast --summary all
 
+[doc("Compile-only gate on the support tier: x86_64-linux, aarch64-linux, and aarch64-macos")]
+[group("test")]
+check-baseline:
+    just check-target x86_64-linux
+    just check-target aarch64-linux
+    just check-target aarch64-macos
+
+[doc("Compile the test binary for one target without running it")]
+[group("test")]
+check-target TARGET:
+    zig build check -Dtarget={{ TARGET }}
+
 [doc("Check that ct.valueBarrier keeps select bitwise on aarch64 and x86_64")]
 [group("test")]
 check-barrier:

@@ -57,6 +57,11 @@ pub fn build(b: *Build) void {
     const run_example_tests = b.addRunArtifact(example_tests);
     test_step.dependOn(&run_example_tests.step);
 
+    // Compile-only gate: cross-target checks compile the test binaries only.
+    const check_step = b.step("check", "Compile the tests without running (cross-target gate)");
+    check_step.dependOn(&mod_tests.step);
+    check_step.dependOn(&example_tests.step);
+
     // Fuzzing needs the built-in runner: testingx's main rejects fuzz mode
     // because the fuzzer speaks a private protocol. `just fuzz` drives this.
     const fuzz_tests = b.addTest(.{ .root_module = mod, .use_llvm = true });

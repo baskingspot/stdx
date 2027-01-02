@@ -1,6 +1,9 @@
 # The full gate, lint, and docs run on the default shell, Zig 0.17.
 jobs:
   - recipe: ci
+  # Compile-only support-tier coverage on the default Linux runner.
+  - recipe: check-target aarch64-linux
+  - recipe: check-target aarch64-macos
   # macOS on aarch64 works for some projects and not others. It runs, shows,
   # and never fails CI.
   - recipe: check
